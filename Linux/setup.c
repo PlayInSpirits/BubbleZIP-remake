@@ -21,7 +21,7 @@ int main(int argc,char **argv){
     "if command -v unzip >/dev/null; then unzip -qo package.zip; elif [[ -x /usr/bin/python3 ]]; then /usr/bin/python3 -I -m zipfile -e package.zip .; else error 'Нужен unzip или Python 3'; fi\n"
     "cd BubbleZip; (cd app && sha256sum -c ../SHA256SUMS >/dev/null) || error 'Ошибка проверки файлов'\n"
     "if [[ $1 == --check ]]; then echo OK;exit;fi\n"
-    "case $1 in --install) bash install.sh ;; --preflight) bash install.sh --preflight ;; *) bash install.sh --ask ;; esac\n",
+    "case $1 in --update) bash install.sh --no-open ;; --install) bash install.sh ;; --preflight) bash install.sh --preflight ;; *) bash install.sh --ask ;; esac\n",
     "BubbleZip",argc>1?argv[1]:"",NULL);
   return 1;
 }

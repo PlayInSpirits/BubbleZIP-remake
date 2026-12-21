@@ -40,6 +40,9 @@ def main():
         panel=QLockFile(str(DATA/'panel.lock'))
         if not panel.tryLock(0):raise RuntimeError('Close BubbleZip before updating.')
         panel.unlock()
+    if '--update' in sys.argv:
+        import updater
+        if not updater.updating() or updater.busy():raise RuntimeError('Update guard or client state changed')
     halt()
     base.mkdir(exist_ok=True)
     if base.is_junction() or base.is_symlink():raise RuntimeError('Invalid install path')
@@ -52,7 +55,7 @@ def main():
         run('icacls.exe',folder,'/inheritance:r','/grant:r','*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F',
             '*S-1-5-19:(OI)(CI)RX','*'+sid+':(OI)(CI)M')
     py=base/'runtime/python.exe'
-    run(py,'-B',base/'sandbox.py',*(['--disks'] if '--disks' in sys.argv else []))
+    if '--update' not in sys.argv:run(py,'-B',base/'sandbox.py',*(['--disks'] if '--disks' in sys.argv else []))
     image=f'"{py}" -B "{base / "service.py"}"'
     cmd='config' if query().returncode==0 else 'create'
     run(sc,cmd,NAME,'binPath=',image,'start=','auto','obj=',r'NT AUTHORITY\LocalService','DisplayName=','Bubble - Profile Network Service')

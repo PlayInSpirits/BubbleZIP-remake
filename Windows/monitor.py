@@ -4,6 +4,9 @@ from settings import *
 from sandbox import SB,box,verify
 from PyQt6.QtCore import QLockFile
 from bubble import python
+import updater
+guard=updater.lease()
+if not guard:sys.exit(1)
 lock=QLockFile(str(STATE/'client.lock'))
 lock.setStaleLockTime(0)
 if not lock.tryLock(0):sys.exit(1)

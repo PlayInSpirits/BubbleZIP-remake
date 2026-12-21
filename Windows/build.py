@@ -9,7 +9,7 @@ sb=stage/'Sandboxie.exe'
 if len(sys.argv)>1:shutil.copyfile(sys.argv[1],sb)
 else:urllib.request.urlretrieve('https://github.com/sandboxie-plus/Sandboxie/releases/download/v1.19.2/Sandboxie-Plus-x64-v1.19.2.exe',sb)
 if hashlib.sha256(sb.read_bytes()).hexdigest()!='5ae95088171a4b57fc0263add36a576e3218abc2ab2e93197d82b84f2892773d':sys.exit('Sandboxie hash mismatch')
-for name in 'actions.py shortcut.py bubble.py checkfiles.py connection.py guard.py guest.py gui.py installation.py job.py localize.py monitor.py probe.py sandbox.py service.py settings.py setup.py check.svg icon.svg LICENSE-Xray LICENSE-antigravity-ru ru-2.36.0.zip xray.exe README.txt Remove-Service.cmd'.split():
+for name in 'updater.py actions.py shortcut.py bubble.py checkfiles.py connection.py guard.py guest.py gui.py installation.py job.py localize.py monitor.py probe.py sandbox.py service.py settings.py setup.py check.svg icon.svg LICENSE-Xray LICENSE-antigravity-ru ru-2.36.0.zip xray.exe README.txt Remove-Service.cmd'.split():
     shutil.copyfile(name,app/name)
 shutil.copytree('runtime',app/'runtime',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.lock'))
 files=sorted(p for p in app.rglob('*') if p.is_file())

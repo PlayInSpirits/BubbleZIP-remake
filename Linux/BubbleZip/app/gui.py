@@ -28,7 +28,7 @@ class Panel(QWidget):
         super().__init__()
         self.setWindowTitle('BubbleZip')
         self.setWindowIcon(icon)
-        self.setFixedSize(600,736)
+        self.resize(600,736)
         self.setMinimumWidth(495)
         self.setStyleSheet("""
         QWidget {background:#101622;color:#edf3ff;font:14px 'Inter','DejaVu Sans'}
@@ -270,6 +270,8 @@ class Panel(QWidget):
         if not self.isVisible() and self.tray.isVisible():
             self.tray.setToolTip('BubbleZip • '+msg)
     def save(self):
+        import updater
+        if updater.updating():return self.message('Идёт установка обновления.')
         cfg=self.config()
         try:
             validate(cfg)
@@ -346,6 +348,8 @@ class Panel(QWidget):
 
 if __name__=='__main__':
     os.umask(0o077)
+    import updater
+    if updater.updating():sys.exit(1)
     app=QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setDesktopFileName('bubblezip-panel' if (ROOT/'native').exists() else 'bubblezip')
@@ -370,7 +374,10 @@ if __name__=='__main__':
                 if (state/'proxy').is_file() and control(unit,'is-enabled').returncode==0:
                     control(unit,'start','--no-block')
     panel=Panel()
+    updater.start(panel,app)
     def reopen():
+        import updater
+        if not updater.updating():updater.start_check()
         server.nextPendingConnection().deleteLater()
         panel.present()
     server.newConnection.connect(reopen)

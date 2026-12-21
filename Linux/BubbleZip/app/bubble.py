@@ -187,16 +187,27 @@ def notify(message):
 
 
 async def handle_clicks(control, requested, running):
+    from updater import lease
+    active_guard=None
     control.settimeout(18)
     while True:
         await requested.wait()
         requested.clear()
+        if active_guard is None:
+            active_guard=lease()
+            if not active_guard:
+                running.clear()
+                await asyncio.to_thread(notify,'Идёт обновление BubbleZip. Запуск временно закрыт.')
+                continue
         probe = not running.is_set()
         try:
             control.sendall(b'P' if probe else b'A')
             reply = await asyncio.to_thread(control.recv, 1)
         except OSError:
             reply = b''
+        if probe and not running.is_set():
+            active_guard.close()
+            active_guard=None
         status = COUNTRY+' verified' if reply == b'Y' else COUNTRY+' check failed'
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
             address = os.environ['NOTIFY_SOCKET']

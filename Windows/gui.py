@@ -249,6 +249,8 @@ class Panel(QWidget):
     def message(self,msg):
         self.note.setText(msg)
     def save(self):
+        import updater
+        if updater.updating():return self.message('Идёт установка обновления.')
         cfg=self.config()
         try:
             validate(cfg)
@@ -325,6 +327,8 @@ class Panel(QWidget):
 
 if __name__=='__main__':
     os.umask(0o077)
+    import updater
+    if updater.updating():sys.exit(1)
     app=QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     DATA.mkdir(parents=True,exist_ok=True)
@@ -338,7 +342,10 @@ if __name__=='__main__':
     server=QLocalServer()
     server.listen('BubbleZipPanel')
     panel=Panel()
+    updater.start(panel,app)
     def reopen():
+        import updater
+        if not updater.updating():updater.start_check()
         server.nextPendingConnection().deleteLater()
         panel.present()
     server.newConnection.connect(reopen)

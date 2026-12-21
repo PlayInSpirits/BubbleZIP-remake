@@ -43,6 +43,9 @@ if __name__=='__main__':
     shortcut='--shortcut' in sys.argv
     if sys.stdout:sys.stdout.reconfigure(encoding='utf-8')
     try:
+        import updater
+        guard=updater.lease()
+        if not guard:raise ValueError('Идёт обновление BubbleZip.')
         message=main()
         if not shortcut:print(message)
     except (ValueError,OSError,subprocess.SubprocessError) as e:

@@ -61,5 +61,8 @@ def main():
 
 if __name__=='__main__':
     os.umask(0o077)
+    import updater
+    guard=updater.lease()
+    if not guard:result('Идёт обновление BubbleZip.',1)
     try:main()
     except (OSError,subprocess.TimeoutExpired):result('Не удалось завершить действие. Проверьте службу и сеть.',1)

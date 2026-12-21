@@ -19,6 +19,7 @@ ShowInstDetails show
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
 Var TestOnly
+Var AutoUpdate
 Function .onInit
   ${IfNot} ${RunningX64}
     Abort
@@ -30,6 +31,11 @@ Function .onInit
   StrCpy $TestOnly "1"
   SetSilent silent
   done:
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  IfErrors endopts
+  StrCpy $AutoUpdate "1"
+  endopts:
 FunctionEnd
 Section "Панель, служба и Sandboxie Plus" Main
   SectionIn RO
@@ -64,11 +70,14 @@ Section -Install
   ${If} ${SectionIsSelected} ${Disks}
     StrCpy $1 "--disks"
   ${EndIf}
+  ${If} $AutoUpdate == "1"
+    StrCpy $1 "--update"
+  ${EndIf}
   DetailPrint "Настройка сетевых правил и службы"
   nsExec::ExecToLog '"$OUTDIR\runtime\python.exe" -B "$OUTDIR\setup.py" --wizard $1'
   Pop $0
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Установка не завершена. Проверьте журнал в окне мастера."
+    MessageBox MB_ICONSTOP "Установка не завершена. Проверьте журнал в окне мастера." /SD IDOK
     SetErrorLevel 3
     Abort
   ${EndIf}

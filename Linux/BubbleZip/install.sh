@@ -58,6 +58,9 @@ for service in bubblezip.service bubblezip-claude.service bubblezip-chatgpt.serv
     fail "Сначала закройте запущенные через BubbleZip приложения."
   fi
 done
+if [[ ${1:-} == --no-open && -f "app/updater.py" ]]; then
+  /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,"app"); import updater; sys.exit(1 if updater.busy() else 0)' || exit 4
+fi
 mkdir -p "$base" "$units" "$apps" "$auto"
 install -d -m700 "$HOME/.local/share/bubblezip"
 cp -R --remove-destination app/. "$base/"
