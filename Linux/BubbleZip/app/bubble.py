@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+import asyncio, shutil
+from warnings_log import warn
+from installation import executable
+import fcntl
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import signal
+import secrets
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path.home()
+from settings import STATE, PROFILE
+from connection import adapter, dns_args
+SECRET = STATE / 'proxy'
+from settings import read, validate
+cfg = read()
+validate(cfg)
+PROXY_DNS = cfg.get("doh") == ""
+COUNTRY, ZONE, LANGUAGE = cfg['country'],cfg['zone'],cfg['language']
+
+def credentials(path):
+    lines = path.read_text().strip().splitlines()
+    host, port, user, password = lines[-1].strip().split(':', 3)
+    ipaddress.IPv4Address(host)
+    if not 0 < int(port) < 65536:
+        raise ValueError('port')
+    auth = bytearray([1])
+    for field in (user, password):
+        data = field.encode()
+        if not 1 <= len(data) <= 255:
+            raise ValueError('credential length')
+        auth.extend(bytes([len(data)]) + data)
+    return host, int(port), auth
+
+
+async def copy_stream(reader, writer):
+    while chunk := await reader.read(65536):
+        writer.write(chunk)
+        await writer.drain()
+    writer.write_eof()
+
+
+async def relay(reader, writer, proxy, token):
+    upstream = None
+    tasks = []
+    try:
+        async def handshake():
+            nonlocal upstream
+            version, count = await reader.readexactly(2)
+            if version != 5 or 2 not in await reader.readexactly(count):
+                return
+            writer.write(b'\x05\x02')
+            expected = b'\x01\x01b' + bytes([len(token)]) + token.encode()
+            if await reader.readexactly(len(expected)) != expected:
+                return
+            writer.write(b'\x01\x00')
+            header = await reader.readexactly(4)
+            if header[:3] != b'\x05\x01\x00':
+                return
+            host, port, auth = proxy
+            remote, upstream = await asyncio.open_connection(host, port)
+            upstream.write(b'\x05\x01\x02')
+            if await remote.readexactly(2) != b'\x05\x02':
+                warn('SOCKS negotiation failed')
+                return
+            upstream.write(auth)
+            if await remote.readexactly(2) != b'\x01\x00':
+                warn('SOCKS authentication failed')
+                return
+            upstream.write(header)
+            return remote
+        remote = await asyncio.wait_for(handshake(),15)
+        if remote is None:
+            return
+        tasks = [asyncio.create_task(copy_stream(reader, upstream)),
+                 asyncio.create_task(copy_stream(remote, writer))]
+        await asyncio.gather(*tasks)
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as error:
+        warn('SOCKS connection: ' + type(error).__name__)
+    finally:
+        for task in tasks:
+            task.cancel()
+        writer.close()
+        if upstream:
+            upstream.close()
+
+
+def singapore_ready():
+    route = subprocess.run(['ip', '-j', 'route', 'get', '1.1.1.1'], capture_output=True)
+    routes = [] if route.returncode else json.loads(route.stdout)
+    if not routes or any(r.get('dev') != 'bubble0' for r in routes):
+        return False
+    result = subprocess.run(['curl', '-q', '-fsS', '--noproxy', '*', '--max-time', '12',
+                             'https://ipinfo.io/country'], capture_output=True)
+    return result.returncode == 0 and result.stdout.strip() == COUNTRY.encode()
+
+
+def stop_session_process(name, timeout, profile=None):
+    """Only processes in our private Bubble and D-Bus session."""
+    address = os.environ.get('DBUS_SESSION_BUS_ADDRESS')
+    if not address or not Path('/run/bubble.sock').is_socket():
+        return
+    bus = os.fsencode('DBUS_SESSION_BUS_ADDRESS=' + address)
+    for proc in Path('/proc').glob('[0-9]*'):
+        try:
+            if (proc / 'comm').read_text().strip() != name[:15]:
+                continue
+            fd = os.pidfd_open(int(proc.name))
+            try:
+                if (proc / 'exe').resolve().name != name:
+                    continue
+                if not (proc / 'ns/net').samefile('/proc/self/ns/net'):
+                    continue
+                if not profile and bus not in (proc / 'environ').read_bytes().split(b'\0'):
+                    continue
+                if profile:
+                    args = (proc / 'cmdline').read_bytes().replace(b'\0', b' ').split()
+                    if os.fsencode('--user-data-dir=' + str(profile)) not in args or any(
+                            arg.startswith(b'--type=') for arg in args):
+                        continue
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                if not select.select([fd], [], [], timeout)[0]:
+                    warn(f'{name} shutdown timed out')
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+
+
+def desktop_session(command):
+    # Keep the private bus alive while clients release their Wayland objects.
+    try:
+        return subprocess.call(command)
+    finally:
+        stop_session_process('chromium', 2, STATE / 'browser')
+        # Stop the broker first so it cannot reactivate the backend on exit.
+        stop_session_process('xdg-desktop-portal', 0.8)
+        stop_session_process('xdg-desktop-portal-hyprland', 0.6)
+
+
+def serve_clicks(control, dns):
+    app = None
+    control.sendall(b'W')
+    control.settimeout(0.5)
+    while app is None or app.poll() is None:
+        try:
+            request = control.recv(1)
+        except socket.timeout:
+            continue
+        if request not in (b'A', b'P'):
+            return 1
+        if (dns is not None and dns.poll() is not None) or not singapore_ready():
+            control.sendall(b'N' if app else b'F')
+            continue
+        if request == b'A' and app is None:
+            if PROFILE=='claude':
+                terminal=next((x for x in ('foot','kitty','alacritty','xterm') if shutil.which(x) and (x!='foot' or os.environ.get('WAYLAND_DISPLAY'))),None)
+                if terminal is None:
+                    sys.exit('Install foot, kitty or alacritty')
+                command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + [str(executable())]
+            else:
+                command=[str(executable()), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
+                         '--user-data-dir='+str(STATE/'app')]
+            app = subprocess.Popen(['setpriv', '--no-new-privs', '--inh-caps=-all',
+                                    '--ambient-caps=-all', 'dbus-run-session', '--',
+                                    sys.executable, str(ROOT/'bubble.py'), 'desktop-session',
+                                    *command])
+        control.sendall(b'Y')
+    return app.returncode
+
+
+def notify(message):
+    try:
+        subprocess.run(['notify-send', 'BubbleZip', message], timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        warn(message)
+
+
+async def handle_clicks(control, requested, running):
+    control.settimeout(18)
+    while True:
+        await requested.wait()
+        requested.clear()
+        probe = not running.is_set()
+        try:
+            control.sendall(b'P' if probe else b'A')
+            reply = await asyncio.to_thread(control.recv, 1)
+        except OSError:
+            reply = b''
+        status = COUNTRY+' verified' if reply == b'Y' else COUNTRY+' check failed'
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+            address = os.environ['NOTIFY_SOCKET']
+            channel.sendto(b'STATUS=' + status.encode(), address if not address.startswith('@') else chr(0)+address[1:])
+        if reply == b'Y':
+            await asyncio.to_thread(notify, f'Bubble работает. Страна выхода подтверждена ({COUNTRY}).')
+        else:
+            warn('Bubble country check failed')
+            await asyncio.to_thread(notify, 'Проверка Bubble не пройдена. Проверьте прокси, DNS и доступ к ipinfo.io.')
+            if reply != b'N':
+                return 1
+
+
+def inside():
+    with socket.socket(socket.AF_UNIX) as control:
+        control.connect('/run/bubble.sock')
+        with open('/dev/net/tun', 'r+b', buffering=0) as tun:
+            fcntl.ioctl(tun, 0x400454ca, struct.pack('16sH', b'bubble0', 0x0001))
+            for args in ('link set lo up', 'addr add 10.77.0.2/24 dev bubble0',
+                         'link set bubble0 up', 'route add default dev bubble0'):
+                subprocess.run(['ip', *args.split()], check=True)
+            socket.send_fds(control, [b'T'], [tun.fileno()])
+            if control.recv(1) != b'Y':
+                sys.exit(1)
+        dns = None
+        if not PROXY_DNS:
+            dns = subprocess.Popen(['setpriv','--no-new-privs','--inh-caps=+net_bind_service','--ambient-caps=+net_bind_service',str(ROOT/'.dns/dnsproxy'), '-l', '127.0.0.1',
+                                    *dns_args(cfg.get('doh')), '--cache', '--ipv6-disabled'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(100):
+                if dns.poll() is not None:
+                    warn('DoH resolver exited during startup')
+                    sys.exit('DoH failed')
+                with socket.socket() as test:
+                    if test.connect_ex(('127.0.0.1', 53)) == 0:
+                        break
+                time.sleep(0.03)
+            else:
+                warn('DoH resolver startup timeout')
+                sys.exit('DoH timeout')
+        if sys.argv[2] == 'standby':
+            sys.exit(serve_clicks(control,dns))
+        if (dns is not None and dns.poll() is not None) or not singapore_ready():
+            sys.exit('Unexpected exit country')
+        print('HTTPS country: '+COUNTRY, flush=True)
+        if sys.argv[2] == 'check':
+            trace = subprocess.check_output(['curl','-q','-fsS','--max-time','15','https://1.1.1.1/cdn-cgi/trace'])
+            print([v for v in trace.splitlines() if v.startswith((b'colo=',b'loc='))],flush=True)
+            if not Path('/etc/localtime').samefile('/usr/share/zoneinfo/'+ZONE):
+                sys.exit('Unexpected local timezone')
+            subprocess.run(['env', '-u', 'TZ', 'date', '+%F %T %z'], check=True)
+            curl = ['curl','-q','-fsS','--noproxy','*','--max-time','15']
+            control.sendall(b'K')
+            if control.recv(1) != b'K':
+                sys.exit(1)
+            for url in ['https://1.1.1.1/', 'https://[2606:4700:4700::1111]/']:
+                if subprocess.run(curl + ['-o','/dev/null',url], stderr=subprocess.DEVNULL).returncode == 0:
+                    sys.exit('Unexpected direct access')
+            subprocess.run(['ip','route'],check=True)
+            print('Tunnel stopped. IPv4/IPv6 blocked.')
+            return
+    command = sys.argv[3:]
+    if sys.argv[2] in ('app', 'browser'):
+        command = [sys.executable, str(ROOT/'bubble.py'), 'desktop-session', *command]
+    os.execvp('setpriv', ['setpriv','--no-new-privs','--inh-caps=-all','--ambient-caps=-all',
+                          'dbus-run-session','--', *command])
+
+
+def receive(server):
+    control, _ = server.accept()
+    control.settimeout(8)
+    _, fds, _, _ = socket.recv_fds(control, 1, 1)
+    return control, fds[0]
+
+
+def belongs_to_session(pid, root_pid):
+    while pid > 1:
+        if pid == root_pid:
+            return True
+        try:
+            status = Path(f'/proc/{pid}/stat').read_text()
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            return False
+        pid = int(status.rsplit(')', 1)[1].split()[1])
+    return False
+
+
+async def wait_for_windows(child):
+    # Hyprland reports host PIDs even for clients inside the PID namespace.
+    endpoint = (Path(os.environ['XDG_RUNTIME_DIR']) / 'hypr' /
+                os.environ['HYPRLAND_INSTANCE_SIGNATURE'] / '.socket2.sock')
+    reader, writer = await asyncio.open_unix_connection(str(endpoint))
+    exited = asyncio.create_task(child.wait())
+    seen = False
+    try:
+        while not exited.done():
+            query = await asyncio.create_subprocess_exec(
+                'hyprctl', '-j', 'clients', stdout=asyncio.subprocess.PIPE)
+            output, _ = await query.communicate()
+            if query.returncode:
+                raise RuntimeError('Hyprland window list unavailable')
+            windows = [window for window in json.loads(output)
+                       if window['mapped'] and window['initialClass'].lower() == 'antigravity'
+                       and belongs_to_session(window['pid'], child.pid)]
+            if windows:
+                seen = True
+            elif seen:
+                # Allow Electron to flush state before the namespace is reaped.
+                await asyncio.wait([exited], timeout=5)
+                return 0
+            while True:
+                event = asyncio.create_task(reader.readline())
+                await asyncio.wait([event, exited], return_when=asyncio.FIRST_COMPLETED)
+                if exited.done():
+                    event.cancel()
+                    return exited.result()
+                line = event.result()
+                if not line:
+                    raise RuntimeError('Hyprland disconnected')
+                if line.startswith((b'openwindow>>', b'closewindow>>')):
+                    break
+        return exited.result()
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+def timezone_mount(etc):
+    help_text=subprocess.check_output(['bwrap','--help'],stderr=subprocess.STDOUT)
+    if b'--ro-overlay' in help_text:
+        return ['--overlay-src','/etc','--overlay-src',str(etc),'--ro-overlay','/etc']
+    return ['--ro-bind','/usr/share/zoneinfo/'+ZONE,os.path.realpath('/etc/localtime')]
+
+
+async def launch(mode, folder):
+    with adapter(SECRET, credentials) as proxy:
+        return await connected(mode,folder,proxy)
+
+async def connected(mode,folder,proxy):
+    token = secrets.token_hex(24)
+    server = await asyncio.start_server(lambda r,w: relay(r,w,proxy,token), '127.0.0.1', 0)
+    port = server.sockets[0].getsockname()[1]
+    path = folder / 'control'
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(path))
+    listener.listen(1)
+    listener.settimeout(8)
+    etc = folder / 'etc'
+    etc.mkdir()
+    (etc / 'localtime').symlink_to('/usr/share/zoneinfo/'+ZONE)
+    args = ['bwrap','--die-with-parent','--unshare-user','--unshare-net','--unshare-pid',
+            '--cap-add','CAP_NET_ADMIN','--cap-add','CAP_NET_BIND_SERVICE','--bind','/','/','--proc','/proc','--dev-bind','/dev','/dev',
+            '--dev-bind','/dev/net/tun','/dev/net/tun','--tmpfs','/tmp','--tmpfs','/run',
+            *timezone_mount(etc),
+            '--ro-bind',str(path),'/run/bubble.sock','--ro-bind',str(ROOT/('resolv-proxy.conf' if PROXY_DNS else 'resolv.conf')),os.path.realpath('/etc/resolv.conf'),
+            '--ro-bind',str(ROOT/'nsswitch.conf'),'/etc/nsswitch.conf',
+            '--ro-bind','/dev/null',str(SECRET),'--chdir',str(HOME)]
+    env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy') and
+           k not in ('DISPLAY','DBUS_SESSION_BUS_ADDRESS','SSH_AUTH_SOCK')}
+    env.pop('NOTIFY_SOCKET', None)
+    env['BUBBLE_DATA']=str(STATE)
+    for location in ('antigravity-bubble','bubblezip','bubblezip-claude','bubblezip-chatgpt'):
+        other=HOME/'.local/share'/location/'proxy'
+        if other!=SECRET and other.is_file():
+            args.extend(['--ro-bind','/dev/null',str(other)])
+    if PROFILE=='chatgpt':
+        env.update(XDG_CONFIG_HOME=str(STATE/'config'),XDG_CACHE_HOME=str(STATE/'cache'),
+                   CODEX_HOME=str(STATE/'codex'),XDG_DATA_HOME=str(STATE/'data'))
+        for name in ('config','cache','codex','data','app'):
+            (STATE/name).mkdir(mode=0o700,exist_ok=True)
+        for key in ('OPENAI_API_KEY','CODEX_API_KEY','CODEX_CLI_PATH','CODEX_APP_SERVER_URL'):
+            env.pop(key,None)
+    if PROFILE in ('claude','chatgpt'):
+        args.extend(['--unshare-ipc','--tmpfs','/dev/shm'])
+        for key in ('SSH_AGENT_PID','TMUX','STY','DOCKER_HOST','GPG_AGENT_INFO','DBUS_STARTER_ADDRESS','HYPRLAND_INSTANCE_SIGNATURE'):
+            env.pop(key,None)
+        env['PATH']=str(HOME/'.local/bin')+':/usr/bin:/bin:'+env.get('PATH','')
+
+    loc = LANGUAGE.replace('-','_')
+    env.update(TZ=ZONE, LANG=loc+'.UTF-8', LC_ALL=loc+'.UTF-8',
+               LANGUAGE=loc+':'+loc[:2], BUBBLE_LANGUAGE=LANGUAGE,
+               LOCPATH=str(STATE/'locales'))
+    # Chromium chooses its Intl locale from the available UI resource packs.
+    locales = Path('/usr/lib/chromium/locales')
+    if LANGUAGE == 'en-SG' and (locales/'en-GB.pak').is_file() and not (locales/'en-SG.pak').exists():
+        args.extend(['--tmpfs', str(locales)])
+        for pack in locales.glob('*.pak'):
+            args.extend(['--ro-bind', str(pack), str(pack)])
+            if pack.name.startswith('en-GB'):
+                alias = pack.with_name(pack.name.replace('en-GB', 'en-SG'))
+                args.extend(['--ro-bind', str(pack), str(alias)])
+        args.extend(['--remount-ro', str(locales)])
+    command = []
+    if mode != 'check':
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        # No PipeWire screen capture in Bubble. Keep the host's file chooser.
+        backend = '/usr/share/xdg-desktop-portal/portals/hyprland.portal'
+        if Path(backend).is_file():
+            args.extend(['--ro-bind', '/dev/null', backend])
+        args.extend(['--perms','0700','--dir',str(runtime),
+                     '--ro-bind',str(ROOT/'browser.sh'),'/usr/bin/xdg-open'])
+        env.update(BROWSER=str(ROOT/'browser.sh'))
+        if env.get('WAYLAND_DISPLAY'):
+            display=runtime/env['WAYLAND_DISPLAY']
+            args.extend(['--bind',str(display),str(runtime/display.name)])
+            env.update(WAYLAND_DISPLAY=display.name,ELECTRON_OZONE_PLATFORM_HINT='wayland')
+        else:
+            import re
+            display=os.environ.get('DISPLAY','')
+            match=re.fullmatch(r':([0-9]+)(?:[.][0-9]+)?',display)
+            if not match:
+                raise RuntimeError('Local X11 or Wayland required')
+            endpoint='/tmp/.X11-unix/X'+match[1]
+            args.extend(['--ro-bind',endpoint,endpoint])
+            auth=os.environ.get('XAUTHORITY') or str(HOME/'.Xauthority')
+            if Path(auth).is_file():
+                args.extend(['--ro-bind',auth,'/run/bubble.xauth'])
+                env['XAUTHORITY']='/run/bubble.xauth'
+            env.update(DISPLAY=display,ELECTRON_OZONE_PLATFORM_HINT='x11')
+        if PROFILE!='claude' and mode in ('app', 'standby'):
+            pulse = runtime / 'pulse' / 'native'
+            args.extend(['--ro-bind-try', str(pulse), str(pulse)])
+        if mode == 'app':
+            command = [str(executable()), '--lang='+LANGUAGE]
+            command += ['--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),'--user-data-dir='+str(STATE/'app')]
+    args.extend(['--ro-bind',str(ROOT),str(ROOT)])
+    args += [sys.executable,__file__,'inside',mode,*command]
+    child = await asyncio.create_subprocess_exec(*args,env=env)
+    tunnel = None
+    try:
+        control, fd = await asyncio.to_thread(receive,listener)
+        listener.close()
+        try:
+            tunnel = await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'tunnel.py'),
+                '--proxy',f'socks5://127.0.0.1:{port}','--tun-fd',str(fd),'--dns','virtual' if PROXY_DNS else 'direct',
+                '--verbosity','error',pass_fds=(fd,), env=dict(os.environ,BUBBLE_TOKEN=token))
+        finally:
+            os.close(fd)
+        def tunnel_done(task):
+            if not task.cancelled() and mode != 'check' and child.returncode is None:
+                warn('Tunnel stopped during session')
+        watcher = asyncio.create_task(tunnel.wait())
+        watcher.add_done_callback(tunnel_done)
+        control.sendall(b'Y')
+        if mode == 'check':
+            control.settimeout(45)
+            if await asyncio.to_thread(control.recv,1) == b'K':
+                tunnel.kill()
+                await tunnel.wait()
+                control.sendall(b'K')
+        if mode == 'standby':
+            control.settimeout(10)
+            if await asyncio.to_thread(control.recv, 1) != b'W':
+                raise RuntimeError('Bubble startup failed')
+            requested = asyncio.Event()
+            running = asyncio.Event()
+            def open_app():
+                running.set()
+                requested.set()
+            loop = asyncio.get_running_loop()
+            loop.add_signal_handler(signal.SIGUSR1, open_app)
+            loop.add_signal_handler(signal.SIGUSR2, requested.set)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+                address = os.environ['NOTIFY_SOCKET']
+                channel.connect(address if not address.startswith('@') else chr(0)+address[1:])
+                channel.sendall(b'READY=1')
+            clicks = asyncio.create_task(handle_clicks(control, requested, running))
+            session = asyncio.create_task(wait_for_windows(child) if PROFILE=='antigravity' and os.environ.get(
+                'HYPRLAND_INSTANCE_SIGNATURE') else child.wait())
+            done, _ = await asyncio.wait([clicks, session, watcher], return_when=asyncio.FIRST_COMPLETED)
+            if session in done:
+                status = session.result()
+                if status:
+                    notify('Сеанс Bubble завершился с ошибкой. Повторите запуск.')
+                return status
+            if watcher in done:
+                notify('Туннель Bubble остановлен. Сеть заблокирована.')
+                if not running.is_set():
+                    return 1
+                await asyncio.wait([session, clicks], return_when=asyncio.FIRST_COMPLETED)
+                return 1
+            return clicks.result()
+        if mode == 'app' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+            return await wait_for_windows(child)
+        return await child.wait()
+    finally:
+        server.close()
+        for proc in (child,tunnel):
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    if sys.argv[1] == 'desktop-session':
+        sys.exit(desktop_session(sys.argv[2:]))
+    if sys.argv[1] == 'inside':
+        inside()
+    else:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('XDG_RUNTIME_DIR','/tmp')) as folder:
+            sys.exit(asyncio.run(launch(sys.argv[1],Path(folder))))

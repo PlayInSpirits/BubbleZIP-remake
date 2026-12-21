@@ -1,0 +1,79 @@
+Unicode true
+RequestExecutionLevel admin
+Name "BubbleZip • Windows x64"
+OutFile "../BubbleZip-Setup-Windows.exe"
+SetCompressor zlib
+ShowInstDetails show
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "FileFunc.nsh"
+!include "Sections.nsh"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "Установка BubbleZip"
+!define MUI_WELCOMEPAGE_TEXT "Мастер установит панель и фоновую службу Bubble. Если Sandboxie Plus не установлен, мастер добавит его вместе с драйвером. Будет включена фильтрация WFP для Sandboxie и настроены правила трёх профилей.$\r$\n$\r$\nЗакройте панель и клиенты перед обновлением. Сохранённые профили остаются на компьютере. После установки перезагрузите Windows.$\r$\n$\r$\nТестовая версия. Защита от утечек на Windows не подтверждена."
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_COMPONENTSPAGE_TEXT_TOP "Прямой доступ позволит приложениям и их агентам редактировать и удалять реальные файлы. Сетевые ограничения останутся включены."
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TEXT "Перезагрузите Windows, затем откройте BubbleZip через меню Пуск. Настройте профиль и выполните проверку Kill Switch. Служба запускается автоматически."
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE "Russian"
+Var TestOnly
+Function .onInit
+  ${IfNot} ${RunningX64}
+    Abort
+  ${EndIf}
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/CHECK" $1
+  IfErrors done
+  StrCpy $TestOnly "1"
+  SetSilent silent
+  done:
+FunctionEnd
+Section "Панель, служба и Sandboxie Plus" Main
+  SectionIn RO
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=Sandboxie.exe" "build/Sandboxie.exe"
+  SetOutPath "$PLUGINSDIR\app"
+  File /r "build/app/*"
+  ${If} $TestOnly == "1"
+    nsExec::ExecToLog '"$OUTDIR\runtime\python.exe" -B "$OUTDIR\checkfiles.py"'
+    Pop $0
+    ${If} $0 != 0
+      SetErrorLevel 9
+      Quit
+    ${EndIf}
+    SetErrorLevel 0
+    Quit
+  ${EndIf}
+  IfFileExists "$PROGRAMFILES64\Sandboxie-Plus\SbieIni.exe" ready
+  DetailPrint "Установка Sandboxie Plus 1.19.2"
+  ExecWait '"$PLUGINSDIR\Sandboxie.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="$PROGRAMFILES64\Sandboxie-Plus"' $0
+  IfFileExists "$PROGRAMFILES64\Sandboxie-Plus\SbieIni.exe" ready
+  MessageBox MB_ICONSTOP "Не удалось установить Sandboxie Plus. Код $0. Перезагрузите Windows и повторите установку."
+  SetErrorLevel 2
+  Abort
+  ready:
+SectionEnd
+Section /o "Прямая запись на все локальные диски" Disks
+SectionEnd
+Section -Install
+  StrCpy $1 ""
+  ${If} ${SectionIsSelected} ${Disks}
+    StrCpy $1 "--disks"
+  ${EndIf}
+  DetailPrint "Настройка сетевых правил и службы"
+  nsExec::ExecToLog '"$OUTDIR\runtime\python.exe" -B "$OUTDIR\setup.py" --wizard $1'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Установка не завершена. Проверьте журнал в окне мастера."
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+SectionEnd
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+!insertmacro MUI_DESCRIPTION_TEXT ${Main} "Панель BubbleZip, служба Bubble и драйвер Sandboxie Plus. Интернет для загрузки компонентов не нужен."
+!insertmacro MUI_DESCRIPTION_TEXT ${Disks} "Разрешить доступ к реальным файлам на подключённых фиксированных дисках в рамках прав пользователя. Сетевые диски не включаются."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END

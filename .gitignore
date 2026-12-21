@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+graphify-out/
+Windows/build/
+Windows/runtime/
+*.log
+*.lnk
+settings.json
+proxy
+.env
+Linux/bundle.zip
+BubbleZip-Setup-*
+Linux/BubbleZip-Setup-Linux
