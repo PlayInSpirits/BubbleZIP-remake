@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.1'
+VERSION='v1.2'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'

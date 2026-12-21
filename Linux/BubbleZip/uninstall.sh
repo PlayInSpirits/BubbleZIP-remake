@@ -1,6 +1,7 @@
 #!/bin/bash
 set -eu
 if pgrep -u "$UID" -x antigravity >/dev/null; then echo 'Сначала закройте Antigravity.'; exit 1; fi
+rm -f "$HOME/.local/share/applications/bubblezip-chatgpt.desktop"
 systemctl --user disable --now bubblezip-chatgpt.service || true
 rm -f "$HOME/.config/systemd/user/bubblezip-chatgpt.service"
 systemctl --user disable --now bubblezip-claude.service

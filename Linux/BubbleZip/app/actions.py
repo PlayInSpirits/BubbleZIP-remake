@@ -34,6 +34,9 @@ def main():
             report='Не удалось обновить перевод или ярлык. Проверьте права и резервную копию.'
         if mode=='appearance':result(report)
     if mode=='save':
+        if PROFILE!='antigravity':
+            from shortcut import sync_profile
+            sync_profile(PROFILE)
         loc=cfg['language'].replace('-','_')
         folder=STATE/'locales'
         folder.mkdir(exist_ok=True)

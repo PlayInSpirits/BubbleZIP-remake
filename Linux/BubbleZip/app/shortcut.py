@@ -2,6 +2,27 @@ from settings import HOME, ROOT, NATIVE, profile_paths, read, validate
 from pathlib import Path
 import tempfile, os
 
+def sync_profile(profile):
+    if profile=='antigravity':return sync(refresh=True)
+    label={'chatgpt':'ChatGPT','claude':'Claude Code'}[profile]
+    cfg=read(profile_paths(profile)[0])
+    validate(cfg)
+    apps=HOME/'.local/share/applications'
+    apps.mkdir(parents=True,exist_ok=True)
+    path=apps/f'bubblezip-{profile}.desktop'
+    text=f'''[Desktop Entry]
+Type=Application
+Name={label} Bubble ({cfg["country"]})
+Exec=/usr/bin/python3 -B "{ROOT}/actions.py" launch {profile}
+Icon={ROOT}/icon.svg
+Terminal=false
+Categories=Network;
+'''
+    with tempfile.NamedTemporaryFile('w',dir=apps,delete=False) as out:
+        out.write(text)
+        os.fchmod(out.fileno(),0o644)
+    os.replace(out.name,path)
+
 def sync(refresh=False):
     cfg=read(profile_paths('antigravity')[0])
     validate(cfg)
@@ -29,7 +50,9 @@ Terminal=false
 
 if __name__=='__main__':
     sync()
-    for name in ('bubblezip-client','bubblezip-claude','bubblezip-setup'):
+    for profile in ('claude','chatgpt'):
+        if (profile_paths(profile)[0]/'proxy').is_file():sync_profile(profile)
+    for name in ('bubblezip-client','bubblezip-setup'):
         path=HOME/'.local/share/applications'/(name+'.desktop')
         if path.is_file() and 'BubbleZip' in path.read_text():
             path.unlink()
