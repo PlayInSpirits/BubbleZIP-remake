@@ -14,7 +14,7 @@ def module(name,changes):
 
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-    for name in ['icon.svg','check.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
+    for name in ['route_guard.py','icon.svg','check.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
         z.write(common/name,name)
     for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py']:
         compile((src/name).read_text(),name,'exec')

@@ -6,7 +6,9 @@ from installation import executable
 from sandbox import SB,box,verify
 
 def main():
-    cfg=read()
+    import route_guard
+    cfg=route_guard.save() if sys.argv[1]=="save" else read()
+    route_guard.require(cfg)
     validate(cfg)
     mode=sys.argv[1]
     if mode in ('save','appearance'):

@@ -1,7 +1,8 @@
-import os,sys,subprocess,shutil,time
+import os,sys,subprocess,shutil,time,json
 os.environ['BUBBLE_PROFILE']=sys.argv[2] if len(sys.argv)>2 else 'antigravity'
 from settings import PROFILE,NATIVE, HOME
-from settings import STATE,UNIT,ROOT,SECRET,read
+from settings import STATE,UNIT,ROOT,SECRET,read,validate,write,proxy_line
+from route_guard import Blocked, identity, record
 
 def result(msg,code=0):
     print(msg)
@@ -12,16 +13,47 @@ def result(msg,code=0):
 def ctl(*args):
     return subprocess.run(['systemctl','--user',*args,UNIT],capture_output=True,timeout=25)
 
+def checked_save():
+    # This subprocess receives the draft on stdin. The current profile stays live
+    # until the candidate has its own tunnel and passes the exit checks.
+    data=json.load(sys.stdin)
+    cfg=data['config']
+    validate(cfg)
+    line=proxy_line(data['line'])
+    test=subprocess.run([sys.executable,'-B',str(ROOT/'bubble.py'),'inspect'],
+                        input=json.dumps({'line':line,'doh':cfg.get('doh','https://9.9.9.9/dns-query')}),
+                        text=True,capture_output=True,timeout=42)
+    if test.returncode:
+        raise Blocked('Выход через новый прокси не подтверждён. Настройки не изменены.')
+    country,ip_hash=json.loads(test.stdout)
+    old=read()
+    if country!=old['country'] and cfg['zone']==old['zone']:
+        if country=='DE': cfg['zone']='Europe/Berlin'
+        if country=='SG': cfg['zone']='Asia/Singapore'
+    cfg['country']=country
+    validate(cfg)
+    # Any interrupted write leaves a mismatch, so the launch guard fails closed.
+    record(PROFILE,identity(line),country,ip_hash,enroll=True)
+    write(SECRET,line)
+    write(STATE/'settings.json',json.dumps(cfg))
+    return cfg
+
 def main():
     mode=sys.argv[1]
-    if not SECRET.exists():result('Сначала настройте подключение в BubbleZip.',1)
-    cfg=read()
+    if mode=='save':
+        cfg=checked_save()
+    else:
+        if not SECRET.exists():result('Сначала настройте подключение в BubbleZip.',1)
+        cfg=read()
     if mode=='check':
         p=subprocess.run([sys.executable,'-B',str(ROOT/'bubble.py'),'check'],capture_output=True,timeout=90)
         if p.returncode or b'IPv4/IPv6 blocked' not in p.stdout:
             if b'Unexpected direct access' in p.stderr:result('Обнаружен выход без туннеля. Не запускайте клиент.',1)
             if b'bwrap:' in p.stderr:result('Не удалось создать изолированную сеть. Проверьте bubblewrap и доступ к TUN.',1)
-            result('Проверка не пройдена. Проверьте прокси, страну и доступ к ipinfo.io и 1.1.1.1.',1)
+            for line in p.stderr.decode(errors='replace').splitlines():
+                if line.startswith(('Страна этого прокси','Обнаружен выход','Этот сервер','Маршрут изменился')):
+                    result(line,1)
+            result('Проверка не пройдена. Проверьте прокси, страну и доступ к 1.1.1.1.',1)
         result(time.strftime('%H:%M')+'   •   Выход '+cfg['country']+' подтверждён. При обрыве IPv4 и IPv6 заблокированы.')
     if mode in ('save','appearance') and PROFILE=='antigravity':
         import localize
@@ -44,8 +76,8 @@ def main():
             subprocess.run(['localedef','--no-archive','-i',loc,'-f','UTF-8',str(folder/(loc+'.UTF-8'))],capture_output=True,timeout=40)
         if ctl('enable').returncode or ctl('restart').returncode:
             result('Настройки записаны. Служба не запустилась. Проверьте Wayland, TUN и bubblewrap.',1)
-        if PROFILE=='antigravity':result('Настройки сохранены. '+report)
-        result('Сохранено. Автозапуск включён. Проверьте Kill Switch.' if (folder/(loc+'.UTF-8')).exists() else 'Сохранено. Системная локаль недоступна, язык приложения может отличаться.')
+        result('Страна выхода '+cfg['country']+' подтверждена. '+(report if PROFILE=='antigravity'
+               else 'Настройки сохранены. Можно проверить Kill Switch.'))
     if mode=='launch':
         from installation import executable
         try:binary=executable()
@@ -68,4 +100,6 @@ if __name__=='__main__':
     guard=updater.lease()
     if not guard:result('Идёт обновление BubbleZip.',1)
     try:main()
+    except Blocked as e:result(str(e),1)
+    except (ValueError,TypeError,KeyError):result('Не удалось проверить настройки. Проверьте ссылку и подключение.',1)
     except (OSError,subprocess.TimeoutExpired):result('Не удалось завершить действие. Проверьте службу и сеть.',1)

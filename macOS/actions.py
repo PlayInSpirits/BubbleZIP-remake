@@ -28,7 +28,9 @@ def probe(port,country):
 
 def main():
     mode=sys.argv[1]
-    cfg=read()
+    import route_guard
+    cfg=route_guard.save() if sys.argv[1]=="save" else read()
+    route_guard.require(cfg)
     validate(cfg)
     port=PROFILES[PROFILE]
     if mode=='probe':return probe(port,cfg['country'])

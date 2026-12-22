@@ -104,7 +104,9 @@ class Panel(QWidget):
             label(v,name,'muted')
             return v
         self.country=QLineEdit(cfg['country'])
-        self.country.setMaxLength(2)
+        self.country.setReadOnly(True)
+        self.country.setPlaceholderText('Авто')
+        self.proxy.textChanged.connect(lambda t:self.country.setText(self.base['country'] if t and t==self.saved_line else ''))
         self.country.setFixedWidth(74)
         field('Страна').addWidget(self.country)
         self.zone=QComboBox()
@@ -168,7 +170,7 @@ class Panel(QWidget):
 
         self.client.setPlaceholderText('Не найдено. Проверьте установку.')
     def config(self):
-        cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.country.text().strip().upper())
+        cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()
         if url!='https://9.9.9.9/dns-query':cfg['doh']=url
         if self.client.text().strip():cfg['client']=self.client.text().strip()
@@ -190,7 +192,7 @@ class Panel(QWidget):
         self.doh.setCurrentText(cfg.get('doh','https://9.9.9.9/dns-query'))
         self.zone.setCurrentText(cfg['zone'])
         self.lang.setCurrentText(cfg['language'])
-        self.country.setText(cfg['country'])
+        self.country.setText(cfg['country'] if line and line==self.saved_line else '')
         self.client.setText(cfg.get('client',''))
         self.proxy.setText(line)
         self.proxy.setCursorPosition(0)
@@ -244,7 +246,7 @@ class Panel(QWidget):
     def refresh(self):
         active=current(self.unit)
         status='●  Локальный прокси запущен' if active else '○  Bubble не запущен'
-        self.status.setText(status+'    /    '+self.base['country'])
+        self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
         self.status.setStyleSheet('color:'+('#6be4c6' if active else '#ffcb87'))
     def message(self,msg):
         self.note.setText(msg)
@@ -262,15 +264,7 @@ class Panel(QWidget):
             else:raise ValueError('Вставьте адрес прокси или ссылку VLESS.')
             if running(self.unit):
                 raise ValueError('Закройте '+self.selector.currentText()+' перед изменением настроек.')
-            if self.profile=='antigravity' and line==self.saved_line and cfg==self.base and current(self.unit):
-                self.start('appearance')
-                return
-            if line!=self.saved_line:write(self.secret,line)
-            write(self.state/'settings.json',json.dumps(cfg))
-            self.saved_line=line
-            self.populate(cfg,line)
-            self.base=cfg
-            self.start('save')
+            self.start('save',{'line':line,'config':cfg})
         except ValueError as e:self.message(str(e))
         except (OSError,subprocess.TimeoutExpired):self.message('Не удалось сохранить настройки. Проверьте доступ к службе.')
     def ready(self):
@@ -291,13 +285,16 @@ class Panel(QWidget):
                 self.message('Приложение не найдено. Проверьте установку.')
                 return
             self.start('launch')
-    def start(self,kind):
+    def start(self,kind,draft=None):
         self.kind=kind
         self.message({'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','save':'Применяем настройки…'}[kind])
         for b in self.findChildren(QPushButton):b.setEnabled(False)
         self.selector.setEnabled(False)
         for w in (self.country,self.zone,self.lang,self.proxy,self.doh,self.client,self.russian):w.setEnabled(False)
         self.job.start(str(python),['-B',str(ROOT/'actions.py'),kind,self.profile,'ru' if self.profile=='antigravity' and self.russian.isChecked() else 'original'])
+        if draft:
+            self.job.write(json.dumps(draft).encode())
+            self.job.closeWriteChannel()
     def finished(self,code,*args):
         if self.kind=='nodes':
             self.node_timer.stop()
@@ -312,11 +309,17 @@ class Panel(QWidget):
             if ok:
                 self.proxy.setText(dict(items)[name])
                 self.proxy.setCursorPosition(0)
-            self.message('Проверьте страну выхода и сохраните настройки.' if ok else 'Выбор отменён.')
+            self.message('Сохраните настройки для проверки страны выхода.' if ok else 'Выбор отменён.')
             return
         self.selector.setEnabled(True)
         for w in (self.country,self.zone,self.lang,self.proxy,self.doh,self.client,self.russian):w.setEnabled(True)
         for b in self.findChildren(QPushButton):b.setEnabled(True)
+        if self.kind=='save' and self.secret.is_file():
+            saved=self.secret.read_text().strip().splitlines()
+            if saved and saved[-1]==self.proxy.text().strip():
+                self.saved_line=saved[-1]
+                self.base=read(self.state)
+                self.populate(self.base,self.saved_line)
         self.refresh()
         if self.kind in ('save','appearance') and self.profile=='antigravity':
             from localize import installed

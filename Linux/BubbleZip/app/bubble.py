@@ -23,7 +23,12 @@ from settings import STATE, PROFILE
 from connection import adapter, dns_args
 SECRET = STATE / 'proxy'
 from settings import read, validate
+import route_guard
 cfg = read()
+if sys.argv[1:3] == ['inside','t3']:
+    cfg = json.loads(os.environ.pop('BUBBLE_T3_SETTINGS'))
+if sys.argv[1:3] == ['inside','inspect']:
+    cfg['doh'] = os.environ.pop('BUBBLE_INSPECT_DOH')
 validate(cfg)
 PROXY_DNS = cfg.get("doh") == ""
 COUNTRY, ZONE, LANGUAGE = cfg['country'],cfg['zone'],cfg['language']
@@ -95,14 +100,21 @@ async def relay(reader, writer, proxy, token):
             upstream.close()
 
 
-def singapore_ready():
-    route = subprocess.run(['ip', '-j', 'route', 'get', '1.1.1.1'], capture_output=True)
-    routes = [] if route.returncode else json.loads(route.stdout)
-    if not routes or any(r.get('dev') != 'bubble0' for r in routes):
+def route_ready(control=None):
+    try:
+        country, ip_hash = route_guard.probe()
+        if control is not None:
+            control.sendall((country + ip_hash).encode('ascii'))
+            if control.recv(1) != b'Y':
+                raise route_guard.Blocked('Проверка маршрута BubbleZip не пройдена.')
+        else:
+            route_guard.record(PROFILE, os.environ['BUBBLE_ROUTE_ID'], country, ip_hash)
+        return True
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        reason = str(error) if isinstance(error, route_guard.Blocked) else 'Не удалось проверить туннель.'
+        print(reason, file=sys.stderr)
+        warn(reason)
         return False
-    result = subprocess.run(['curl', '-q', '-fsS', '--noproxy', '*', '--max-time', '12',
-                             'https://ipinfo.io/country'], capture_output=True)
-    return result.returncode == 0 and result.stdout.strip() == COUNTRY.encode()
 
 
 def stop_session_process(name, timeout, profile=None):
@@ -159,7 +171,7 @@ def serve_clicks(control, dns):
             continue
         if request not in (b'A', b'P'):
             return 1
-        if (dns is not None and dns.poll() is not None) or not singapore_ready():
+        if (dns is not None and dns.poll() is not None) or not route_ready():
             control.sendall(b'N' if app else b'F')
             continue
         if request == b'A' and app is None:
@@ -216,7 +228,7 @@ async def handle_clicks(control, requested, running):
             await asyncio.to_thread(notify, f'Bubble работает. Страна выхода подтверждена ({COUNTRY}).')
         else:
             warn('Bubble country check failed')
-            await asyncio.to_thread(notify, 'Проверка Bubble не пройдена. Проверьте прокси, DNS и доступ к ipinfo.io.')
+            await asyncio.to_thread(notify, 'Проверка Bubble не пройдена. Проверьте страну и внешний IP в BubbleZip.')
             if reply != b'N':
                 return 1
 
@@ -229,7 +241,10 @@ def inside():
             for args in ('link set lo up', 'addr add 10.77.0.2/24 dev bubble0',
                          'link set bubble0 up', 'route add default dev bubble0'):
                 subprocess.run(['ip', *args.split()], check=True)
-            socket.send_fds(control, [b'T'], [tun.fileno()])
+            request = b'T'
+            if sys.argv[2] == 't3':
+                request += os.environ.pop('BUBBLE_T3_ID').encode('ascii')
+            socket.send_fds(control, [request], [tun.fileno()])
             if control.recv(1) != b'Y':
                 sys.exit(1)
         dns = None
@@ -250,9 +265,13 @@ def inside():
                 sys.exit('DoH timeout')
         if sys.argv[2] == 'standby':
             sys.exit(serve_clicks(control,dns))
-        if (dns is not None and dns.poll() is not None) or not singapore_ready():
-            sys.exit('Unexpected exit country')
-        print('HTTPS country: '+COUNTRY, flush=True)
+        if sys.argv[2] == 'inspect':
+            print(json.dumps(route_guard.probe()), flush=True)
+            return
+        if ((dns is not None and dns.poll() is not None)
+                or not route_ready(control if sys.argv[2] == 't3' else None)):
+            sys.exit('BubbleZip: launch blocked')
+        if sys.argv[2] not in ('cli','t3'): print('HTTPS country: '+COUNTRY, flush=True)
         if sys.argv[2] == 'check':
             trace = subprocess.check_output(['curl','-q','-fsS','--max-time','15','https://1.1.1.1/cdn-cgi/trace'])
             print([v for v in trace.splitlines() if v.startswith((b'colo=',b'loc='))],flush=True)
@@ -343,7 +362,23 @@ def timezone_mount(etc):
 
 
 async def launch(mode, folder):
-    with adapter(SECRET, credentials) as proxy:
+    global SECRET, PROXY_DNS
+    from settings import write
+    snapshot = folder / 'profile'
+    if mode == 'inspect':
+        data = json.load(sys.stdin)
+        line = data['line']
+        os.environ['BUBBLE_INSPECT_DOH'] = data['doh']
+        PROXY_DNS = data['doh'] == ''
+        SECRET = snapshot
+    else:
+        line = SECRET.read_text().strip().splitlines()[-1]
+        key = route_guard.identity(line)
+        if mode != 'standby':
+            route_guard.require(PROFILE, key, COUNTRY)
+        os.environ['BUBBLE_ROUTE_ID'] = key
+    write(snapshot, line)
+    with adapter(snapshot, credentials) as proxy:
         return await connected(mode,folder,proxy)
 
 async def connected(mode,folder,proxy):
@@ -361,7 +396,7 @@ async def connected(mode,folder,proxy):
     args = ['bwrap','--die-with-parent','--unshare-user','--unshare-net','--unshare-pid',
             '--cap-add','CAP_NET_ADMIN','--cap-add','CAP_NET_BIND_SERVICE','--bind','/','/','--proc','/proc','--dev-bind','/dev','/dev',
             '--dev-bind','/dev/net/tun','/dev/net/tun','--tmpfs','/tmp','--tmpfs','/run',
-            *timezone_mount(etc),
+            *([] if mode in ('inspect','cli') else timezone_mount(etc)),
             '--ro-bind',str(path),'/run/bubble.sock','--ro-bind',str(ROOT/('resolv-proxy.conf' if PROXY_DNS else 'resolv.conf')),os.path.realpath('/etc/resolv.conf'),
             '--ro-bind',str(ROOT/'nsswitch.conf'),'/etc/nsswitch.conf',
             '--ro-bind','/dev/null',str(SECRET),'--chdir',str(HOME)]
@@ -373,7 +408,7 @@ async def connected(mode,folder,proxy):
         other=HOME/'.local/share'/location/'proxy'
         if other!=SECRET and other.is_file():
             args.extend(['--ro-bind','/dev/null',str(other)])
-    if PROFILE=='chatgpt':
+    if PROFILE=='chatgpt' and mode in ('app','standby','browser'):
         env.update(XDG_CONFIG_HOME=str(STATE/'config'),XDG_CACHE_HOME=str(STATE/'cache'),
                    CODEX_HOME=str(STATE/'codex'),XDG_DATA_HOME=str(STATE/'data'))
         for name in ('config','cache','codex','data','app'):
@@ -401,7 +436,12 @@ async def connected(mode,folder,proxy):
                 args.extend(['--ro-bind', str(pack), str(alias)])
         args.extend(['--remount-ro', str(locales)])
     command = []
-    if mode != 'check':
+    if mode == 'cli':
+        command = sys.argv[2:]
+        args.extend(['--perms','0700','--dir',env['XDG_RUNTIME_DIR']])
+        for key in ('WAYLAND_DISPLAY','BROWSER','HYPRLAND_INSTANCE_SIGNATURE'):
+            env.pop(key,None)
+    elif mode not in ('check','inspect'):
         runtime = Path(env['XDG_RUNTIME_DIR'])
         # No PipeWire screen capture in Bubble. Keep the host's file chooser.
         backend = '/usr/share/xdg-desktop-portal/portals/hyprland.portal'
