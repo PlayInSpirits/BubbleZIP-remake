@@ -340,7 +340,7 @@ class Panel(QWidget):
         status='●  Bubble работает' if active else '○  Bubble не запущен'
         self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
         self.status.setStyleSheet('color:'+('#6be4c6' if active else '#ffcb87'))
-        self.tray.setToolTip('BubbleZip • '+status)
+        self.tray.setToolTip('BubbleZip  '+status)
     def message(self,msg):
         self.note.setText(msg)
         if not self.isVisible() and self.tray.isVisible():

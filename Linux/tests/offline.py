@@ -196,6 +196,10 @@ def check_menu(servers):
     else:raise AssertionError('Oversize subscription accepted')
     w=gui.Panel()
     w.show()
+    for active,expected in [(True,'BubbleZip  ●  Bubble работает'),(False,'BubbleZip  ○  Bubble не запущен')]:
+        gui.current=lambda _:active
+        w.refresh()
+        assert w.tray.toolTip()==expected
     def click(button,ok=True):
         loop=QEventLoop()
         timer=QTimer()
