@@ -2,7 +2,7 @@
 set -eu
 if pgrep -u "$UID" -x antigravity >/dev/null; then echo 'Сначала закройте Antigravity.'; exit 1; fi
 rm -f "$HOME/.local/share/applications/bubblezip-chatgpt.desktop"
-for profile in zcode herdr zcodecli herdrcli; do
+for profile in herdr herdrcli; do
   systemctl --user disable --now "bubblezip-$profile.service" || true
   rm -f "$HOME/.local/share/applications/bubblezip-$profile.desktop" "$HOME/.config/systemd/user/bubblezip-$profile.service"
 done

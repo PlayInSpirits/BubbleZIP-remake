@@ -12,7 +12,7 @@ import struct
 import sys
 
 from settings import ROOT as PANEL, HOME
-from bubble import credentials, relay
+from relay_transport import credentials, relay
 import route_guard as guard
 from settings import profile_paths, read, validate
 from connection import adapter
@@ -86,8 +86,13 @@ async def watch_peer(pidfd, profile, snapshot):
 async def serve_tunnel(conn, profile, snapshot, pidfd, fd):
     token = secrets.token_hex(24)
     with adapter(snapshot, credentials) as proxy:
-        server = await asyncio.start_server(
-            lambda r, w: relay(r, w, proxy, token), '127.0.0.1', 0)
+        # Keep relay tasks alive until the provider closes or the tunnel is revoked.
+        streams = set()
+        def accept(reader, writer):
+            task = asyncio.create_task(relay(reader, writer, proxy, token))
+            streams.add(task)
+            task.add_done_callback(streams.discard)
+        server = await asyncio.start_server(accept, '127.0.0.1', 0)
         async with server:
             port = server.sockets[0].getsockname()[1]
             child = await asyncio.create_subprocess_exec(
@@ -118,6 +123,10 @@ async def serve_tunnel(conn, profile, snapshot, pidfd, fd):
                 conn.close()
                 await asyncio.wait((peer, stopped), return_when=asyncio.FIRST_COMPLETED)
             finally:
+                server.close()
+                for stream in streams:
+                    stream.cancel()
+                await asyncio.gather(*streams, return_exceptions=True)
                 peer.cancel()
                 if child.returncode is None:
                     child.kill()
@@ -168,10 +177,9 @@ async def listen(path, profile, tasks):
 # Only known commands are shadowed in the parent mount namespace. No host files
 # are replaced. Each child restores the real executable in its private mount.
 NAMES = {'agy':'antigravity', 'claude':'claude', 'codex':'chatgpt'}
-APPS = ('herdr','herdrcli','zcode','zcodecli')
 
 
-def prepare(folder, args, env):
+def prepare(folder, args, env, *, pin_all=False):
     routes = folder / 'routes'
     routes.mkdir(mode=0o700)
     original = []
@@ -203,7 +211,7 @@ def prepare(folder, args, env):
                     or (name=='claude' and dest.parent==HOME/'.local/share/claude/versions')):
                 original.append(target)
             commands.setdefault(name, str(file))
-        if name in commands:
+        if pin_all or name in commands:
             args.extend(['--ro-bind',str(PANEL/'agent.py'),'/run/bubble-bin/'+name])
     for i, target in enumerate(original):
         args.extend(['--ro-bind',target,'/run/bubble-original/'+str(i)])

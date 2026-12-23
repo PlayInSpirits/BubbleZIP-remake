@@ -24,81 +24,14 @@ from connection import adapter, dns_args
 SECRET = STATE / 'proxy'
 from settings import read, validate
 import route_guard
-cfg = read()
-if sys.argv[1:3] == ['inside','t3']:
-    cfg = json.loads(os.environ.pop('BUBBLE_T3_SETTINGS'))
+cfg = (json.loads(os.environ.pop('BUBBLE_T3_SETTINGS')) if sys.argv[1:3] == ['inside','t3'] else read())
 if sys.argv[1:3] == ['inside','inspect']:
     cfg['doh'] = os.environ.pop('BUBBLE_INSPECT_DOH')
 validate(cfg)
 PROXY_DNS = cfg.get("doh") == ""
 COUNTRY, ZONE, LANGUAGE = cfg['country'],cfg['zone'],cfg['language']
 
-def credentials(path):
-    lines = path.read_text().strip().splitlines()
-    host, port, user, password = lines[-1].strip().split(':', 3)
-    ipaddress.IPv4Address(host)
-    if not 0 < int(port) < 65536:
-        raise ValueError('port')
-    auth = bytearray([1])
-    for field in (user, password):
-        data = field.encode()
-        if not 1 <= len(data) <= 255:
-            raise ValueError('credential length')
-        auth.extend(bytes([len(data)]) + data)
-    return host, int(port), auth
-
-
-async def copy_stream(reader, writer):
-    while chunk := await reader.read(65536):
-        writer.write(chunk)
-        await writer.drain()
-    writer.write_eof()
-
-
-async def relay(reader, writer, proxy, token):
-    upstream = None
-    tasks = []
-    try:
-        async def handshake():
-            nonlocal upstream
-            version, count = await reader.readexactly(2)
-            if version != 5 or 2 not in await reader.readexactly(count):
-                return
-            writer.write(b'\x05\x02')
-            expected = b'\x01\x01b' + bytes([len(token)]) + token.encode()
-            if await reader.readexactly(len(expected)) != expected:
-                return
-            writer.write(b'\x01\x00')
-            header = await reader.readexactly(4)
-            if header[:3] != b'\x05\x01\x00':
-                return
-            host, port, auth = proxy
-            remote, upstream = await asyncio.open_connection(host, port)
-            upstream.write(b'\x05\x01\x02')
-            if await remote.readexactly(2) != b'\x05\x02':
-                warn('SOCKS negotiation failed')
-                return
-            upstream.write(auth)
-            if await remote.readexactly(2) != b'\x01\x00':
-                warn('SOCKS authentication failed')
-                return
-            upstream.write(header)
-            return remote
-        remote = await asyncio.wait_for(handshake(),15)
-        if remote is None:
-            return
-        tasks = [asyncio.create_task(copy_stream(reader, upstream)),
-                 asyncio.create_task(copy_stream(remote, writer))]
-        await asyncio.gather(*tasks)
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as error:
-        warn('SOCKS connection: ' + type(error).__name__)
-    finally:
-        for task in tasks:
-            task.cancel()
-        writer.close()
-        if upstream:
-            upstream.close()
-
+from relay_transport import credentials, relay
 
 def route_ready(control=None):
     try:
@@ -166,8 +99,6 @@ def client_command():
         if terminal is None:
             sys.exit('Install foot, kitty or alacritty')
         command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + launch_args(PROFILE,executable())
-    elif PROFILE=='herdr':
-        command=[str(executable())]
     else:
         command=[str(executable()), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
                  '--user-data-dir='+str(STATE/'app')]
@@ -417,8 +348,8 @@ async def connected(mode,folder,proxy):
     # Hide every feed, including ones saved after this standby was created.
     SUBSCRIPTIONS.mkdir(mode=0o700,parents=True,exist_ok=True)
     args.extend(['--tmpfs',str(SUBSCRIPTIONS)])
-    for location in ('antigravity-bubble','bubblezip','bubblezip-claude','bubblezip-chatgpt','bubblezip-herdr','bubblezip-zcode','bubblezip-herdrcli','bubblezip-zcodecli'):
-        other=HOME/'.local/share'/location/'proxy'
+    for other in [HOME/'.local/share/antigravity-bubble/proxy',
+                  HOME/'.local/share/bubblezip/proxy',*(HOME/'.local/share').glob('bubblezip-*/proxy')]:
         if other!=SECRET and other.is_file():
             args.extend(['--ro-bind','/dev/null',str(other)])
     if PROFILE=='chatgpt' and mode in ('app','standby','browser'):
@@ -428,18 +359,7 @@ async def connected(mode,folder,proxy):
             (STATE/name).mkdir(mode=0o700,exist_ok=True)
         for key in ('OPENAI_API_KEY','CODEX_API_KEY','CODEX_CLI_PATH','CODEX_APP_SERVER_URL'):
             env.pop(key,None)
-    if PROFILE in ('zcode','herdr','zcodecli','herdrcli') and mode != 'inspect':
-        for key in list(env):
-            if key.startswith(('HERDR_', 'HC_')):env.pop(key,None)
-        for key,sub in [('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME','cache'),('XDG_DATA_HOME','data'),('XDG_STATE_HOME','state')]:
-            (STATE/sub).mkdir(mode=0o700,exist_ok=True)
-            env[key]=str(STATE/sub)
-        if PROFILE=='herdr':
-            env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(STATE/'config/herdr-app'),
-                       HERDR_APP_NO_UPDATE='1')
-        if PROFILE=='zcode':env['APPIMAGE_EXTRACT_AND_RUN']='1'
-        args.extend(['--tmpfs','/var/tmp'])
-    if PROFILE in ('claude','chatgpt','herdr','zcode','herdrcli','zcodecli'):
+    if PROFILE in ('claude','chatgpt'):
         args.extend(['--unshare-ipc','--tmpfs','/dev/shm'])
         for key in ('SSH_AGENT_PID','TMUX','STY','DOCKER_HOST','GPG_AGENT_INFO','DBUS_STARTER_ADDRESS','HYPRLAND_INSTANCE_SIGNATURE'):
             env.pop(key,None)
@@ -496,13 +416,9 @@ async def connected(mode,folder,proxy):
             args.extend(['--ro-bind-try', str(pulse), str(pulse)])
         if mode == 'app':
             command = client_command()
-    from agent_routes import APPS, prepare, routing
-    if PROFILE in APPS and mode in ('app','standby','cli'):
-        prepare(folder,args,env)
     args.extend(['--ro-bind',str(ROOT),str(ROOT)])
     args += [sys.executable,__file__,'inside',mode,*command]
-    async with routing(folder):
-        return await run_session(mode, args, env, listener, server, port, token)
+    return await run_session(mode, args, env, listener, server, port, token)
 
 
 async def run_session(mode, args, env, listener, server, port, token):
@@ -574,6 +490,8 @@ async def run_session(mode, args, env, listener, server, port, token):
 
 if __name__ == '__main__':
     os.umask(0o077)
+    if PROFILE in ('herdr','herdrcli'):
+        sys.exit('Herdr запускается только в локальном режиме через herdr_host.py.')
     if sys.argv[1] == 'desktop-session':
         sys.exit(desktop_session(sys.argv[2:]))
     if sys.argv[1] == 'inside':

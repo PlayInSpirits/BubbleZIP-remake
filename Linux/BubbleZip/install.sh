@@ -53,7 +53,7 @@ if [[ -f "$units/antigravity-bubble.service" ]]; then
   native=1
   base="$HOME/.local/opt/bubblezip-panel"
 fi
-for service in bubblezip.service bubblezip-claude.service bubblezip-chatgpt.service bubblezip-zcode.service bubblezip-herdr.service bubblezip-herdrcli.service bubblezip-zcodecli.service antigravity-bubble.service; do
+for service in bubblezip.service bubblezip-claude.service bubblezip-chatgpt.service bubblezip-herdr.service bubblezip-herdrcli.service antigravity-bubble.service; do
   if [[ -n $(systemctl --user show "$service" -p StatusText --value 2>/dev/null) ]]; then
     fail "Сначала закройте запущенные через BubbleZip приложения."
   fi
@@ -61,6 +61,7 @@ done
 if [[ ${1:-} == --no-open && -f "app/updater.py" ]]; then
   /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,"app"); import updater; sys.exit(1 if updater.busy() else 0)' || exit 4
 fi
+/usr/bin/python3 -B ./app/retired.py "$base" --apply || fail "Не удалось безопасно вывести из работы прежние ярлыки и службы. Установка остановлена."
 mkdir -p "$base" "$units" "$apps" "$auto"
 install -d -m700 "$HOME/.local/share/bubblezip"
 cp -R --remove-destination app/. "$base/"
@@ -76,10 +77,9 @@ ExecStart=
 ExecStart=/usr/bin/python3 -B "$base/bubble.py" standby
 UNIT
 fi
-for profile in antigravity claude chatgpt zcode herdr zcodecli herdrcli; do
+for profile in antigravity claude chatgpt; do
   if [[ $profile == antigravity && $native == 1 ]]; then continue; fi
   name=bubblezip
-  if [[ $profile == herdr* || $profile == zcode* ]]; then name=bubblezip-$profile; fi
   if [[ $profile == chatgpt ]]; then name=bubblezip-chatgpt; fi
   if [[ $profile == claude ]]; then name=bubblezip-claude; fi
   cat > "$units/$name.service" <<UNIT
@@ -125,7 +125,7 @@ systemctl --user daemon-reload
 for variable in WAYLAND_DISPLAY DISPLAY XAUTHORITY; do
   if [[ -n ${!variable:-} ]]; then systemctl --user import-environment "$variable"; fi
 done
-for name in bubblezip bubblezip-claude bubblezip-chatgpt bubblezip-herdr bubblezip-zcode bubblezip-herdrcli bubblezip-zcodecli; do
+for name in bubblezip bubblezip-claude bubblezip-chatgpt; do
   if [[ $name == bubblezip && $native == 1 ]]; then
     systemctl --user try-restart antigravity-bubble.service
     continue

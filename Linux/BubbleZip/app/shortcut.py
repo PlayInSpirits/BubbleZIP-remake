@@ -1,27 +1,78 @@
 from settings import HOME, ROOT, NATIVE, profile_paths, read, validate
 from pathlib import Path
-import tempfile, os
+import tempfile, os, re, subprocess
+
+
+def desktop_dir():
+    """Never create ~/Desktop or guess a localized path."""
+    try:
+        run=subprocess.run(['xdg-user-dir','DESKTOP'],capture_output=True,text=True,timeout=2,check=True)
+        path=Path(run.stdout.rstrip('\n'))
+        if path.is_absolute() and path.is_dir() and path.resolve()!=HOME.resolve() and path.resolve().is_relative_to(HOME.resolve()):
+            return path
+    except (OSError,ValueError,subprocess.SubprocessError):
+        pass
+    return None
+
+def quote_exec(value):
+    # Exec is a desktop-entry argument list, not a shell command.
+    val=str(value)
+    if any(ord(c)<32 for c in val):raise ValueError('Недопустимый путь ярлыка.')
+    escaped=''.join(('\\'+c if c in '\\"$\x60' else '%%' if c=='%' else c) for c in val)
+    return '"'+escaped.replace('\\','\\\\')+'"'
+
+def write_link(path, text, *, desktop=False):
+    if path.is_symlink():return
+    if path.exists():
+        previous=path.read_text(errors='replace').splitlines()
+        if 'X-BubbleZip-Managed=true' not in previous:
+            # Upgrade an original v1.4 menu entry only, never a user's custom launcher.
+            profile=path.stem.removeprefix('bubblezip-')
+            known=f'Exec=/usr/bin/python3 -B "{ROOT}/actions.py" launch {profile}'
+            if desktop or known not in previous:return
+    if path.exists() and path.read_text(errors='replace')==text:return
+    with tempfile.NamedTemporaryFile('w',dir=path.parent,delete=False) as out:
+        out.write(text)
+        os.fchmod(out.fileno(),0o700 if desktop else 0o644)
+    os.replace(out.name,path)
+
+def add_shortcut(stem,label,entry,args=(),mirror=False):
+    apps=HOME/'.local/share/applications'
+    apps.mkdir(parents=True,exist_ok=True)
+    name='bubblezip-'+stem+'.desktop'
+    text='\n'.join(['[Desktop Entry]','Type=Application','Name='+label,
+        'Exec=/usr/bin/python3 -E -s -B '+quote_exec(entry)+''.join(' '+quote_exec(a) for a in args),
+        'Icon='+str(ROOT/'icon.svg'),'Terminal=false','Categories=Development;Network;',
+        'X-BubbleZip-Managed=true',''])
+    write_link(apps/name,text)
+    if mirror and (desk:=desktop_dir()) is not None:
+        write_link(desk/name,text,desktop=True)
+
+def saved_region(profile):
+    # The label reports last saved/pinned settings, not a fresh network probe.
+    from route_guard import require, identity
+    folder=profile_paths(profile)[0]
+    try:
+        country=read(folder)['country']
+        if not re.fullmatch('[A-Z]{2}',country):return '—'
+        line=(folder/'proxy').read_text().strip().splitlines()[-1]
+        require(profile,identity(line),country)
+        return country
+    except (OSError,IndexError,KeyError,ValueError,TypeError):
+        return '—'
+
+def sync_t3():
+    labels=[label+' '+saved_region(p) for label,p in [('Codex','chatgpt'),('Claude','claude'),('agy','antigravity')]]
+    add_shortcut('t3','T3 Code Bubble Multi ('+' / '.join(labels)+')',ROOT/'t3_host.py',['--shortcut'],True)
 
 def sync_profile(profile):
     if profile=='antigravity':return sync(refresh=True)
-    label={'chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI','claude':'Claude Code'}[profile]
+    label={'chatgpt':'ChatGPT','herdr':'Herdr App','herdrcli':'Herdr TUI','claude':'Claude Code'}[profile]
+    if profile in ('herdr','herdrcli'):
+        return add_shortcut(profile,label+' Bubble Multi',ROOT/'herdr_host.py',['--host',profile],True)
     cfg=read(profile_paths(profile)[0])
     validate(cfg)
-    apps=HOME/'.local/share/applications'
-    apps.mkdir(parents=True,exist_ok=True)
-    path=apps/f'bubblezip-{profile}.desktop'
-    text=f'''[Desktop Entry]
-Type=Application
-Name={label} Bubble ({cfg["country"]})
-Exec=/usr/bin/python3 -B "{ROOT}/actions.py" launch {profile}
-Icon={ROOT}/icon.svg
-Terminal=false
-Categories=Network;
-'''
-    with tempfile.NamedTemporaryFile('w',dir=apps,delete=False) as out:
-        out.write(text)
-        os.fchmod(out.fileno(),0o644)
-    os.replace(out.name,path)
+    add_shortcut(profile,label+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch',profile],False)
 
 def sync(refresh=False):
     cfg=read(profile_paths('antigravity')[0])
@@ -50,8 +101,9 @@ Terminal=false
 
 if __name__=='__main__':
     sync()
-    for profile in ('claude','chatgpt','zcode','herdr','herdrcli','zcodecli'):
-        if (profile_paths(profile)[0]/'proxy').is_file():sync_profile(profile)
+    sync_t3()
+    for profile in ('claude','chatgpt','herdr','herdrcli'):
+        if profile in ('herdr','herdrcli') or (profile_paths(profile)[0]/'proxy').is_file():sync_profile(profile)
     for name in ('bubblezip-client','bubblezip-setup'):
         path=HOME/'.local/share/applications'/(name+'.desktop')
         if path.is_file() and 'BubbleZip' in path.read_text():

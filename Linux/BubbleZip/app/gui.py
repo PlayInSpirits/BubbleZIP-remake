@@ -24,11 +24,16 @@ def client_path(profile):
     except OSError:
         return ''
 
+# A host shown in the selector is not necessarily a network service.
+# Never add this presentation-only entry to settings.CLIENTS or profile_paths().
+LOCAL_HOSTS = ('herdr','herdrcli','t3')
+PANEL_PROFILES = {**CLIENTS, 't3':'T3 Code'}
+
 class Panel(QWidget):
     def __init__(self):
         super().__init__()
         from updater import VERSION
-        self.setWindowTitle('BubbleZip '+VERSION)
+        self.setWindowTitle('BubbleZip '+VERSION+' · T3 preview 2')
         self.setWindowIcon(icon)
         self.resize(600,724)
         self.setMinimumWidth(495)
@@ -72,7 +77,7 @@ class Panel(QWidget):
         top.addStretch()
         label(top,'ПРОФИЛЬ','muted')
         self.selector=QComboBox()
-        self.selector.addItems(list(CLIENTS.values()))
+        self.selector.addItems(list(PANEL_PROFILES.values()))
         top.addWidget(self.selector)
         card=QFrame()
         card.setObjectName('card')
@@ -83,19 +88,24 @@ class Panel(QWidget):
         self.note=label(info,'','muted')
         self.note.setWordWrap(True)
         self.note.setMinimumHeight(36)
-        pr=row(box)
+        self.netbox=QWidget()
+        box.addWidget(self.netbox)
+        net=QVBoxLayout(self.netbox)
+        net.setContentsMargins(0,0,0,0)
+        net.setSpacing(8)
+        pr=row(net)
         label(pr,'Прокси или VPN')
         pr.addStretch()
         self.copybtn=button(pr,'Скопировать из профиля…',self.copy_profile)
         self.proxy=QLineEdit()
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
-        link=row(box)
+        link=row(net)
         link.addWidget(self.proxy,1)
         self.nodes=button(link,'Серверы',self.subscription)
         self.nodes.setToolTip('Загрузить или обновить список серверов по HTTPS через сеть компьютера.')
         self.picker=ServerPicker(self.proxy,self.nodes)
-        box.addWidget(self.picker)
-        dns=row(box)
+        net.addWidget(self.picker)
+        dns=row(net)
         label(dns,'DNS · DoH','muted')
         self.doh=QComboBox()
         self.doh.setEditable(True)
@@ -106,7 +116,7 @@ class Panel(QWidget):
         self.doh.setToolTip('Очистите поле для DNS через прокси или укажите HTTPS-адрес DoH.')
         dns.addWidget(self.doh,1)
         cfg=read()
-        cols=row(box)
+        cols=row(net)
         def field(name):
             v=QVBoxLayout()
             cols.addLayout(v)
@@ -148,7 +158,7 @@ class Panel(QWidget):
         self.russian.setChecked(installed())
         self.russian.setToolTip('Офлайн-перевод. Заменяет файлы клиента и отключает его автоматическую проверку обновлений. Снимите отметку для возврата оригинала.')
         box.addWidget(self.russian)
-        label(box,'Путь к приложению','muted')
+        self.pathlabel=label(box,'Путь к приложению','muted')
         r=row(box)
         self.client=QLineEdit()
         self.client.textChanged.connect(self.client.setToolTip)
@@ -164,7 +174,7 @@ class Panel(QWidget):
         self.agentcli=QLineEdit()
         self.agentcli.setClearButtonEnabled(True)
         self.agentcli.textChanged.connect(self.agentcli.setToolTip)
-        self.agentcli.setPlaceholderText('Автопоиск для Herdr и ZCode')
+        self.agentcli.setPlaceholderText('Автопоиск для Herdr и T3 Code')
         cli.addWidget(self.agentcli,1)
         button(cli,'Выбрать…',lambda:self.pick_file(self.agentcli))
         box.addWidget(self.clirow)
@@ -181,7 +191,7 @@ class Panel(QWidget):
         routebox.setContentsMargins(0,0,0,0)
         self.routebuttons={}
         for name,caption in [('chatgpt','Codex'),('claude','Claude Code'),('antigravity','Antigravity')]:
-            b=button(routebox,caption,lambda checked=False,n=name:self.selector.setCurrentIndex(tuple(CLIENTS).index(n)))
+            b=button(routebox,caption,lambda checked=False,n=name:self.selector.setCurrentIndex(tuple(PANEL_PROFILES).index(n)))
             b.setStyleSheet('font-size:13px;padding:8px 5px')
             b.setToolTip('Открыть настройки маршрута '+caption)
             self.routebuttons[name]=(b,caption)
@@ -191,7 +201,7 @@ class Panel(QWidget):
         self.tray=QSystemTrayIcon(icon,self)
         self.menu=QMenu()
         self.menu.addAction('Открыть BubbleZip',self.present)
-        self.menu.addAction('Проверить Kill Switch',self.test)
+        self.traytest=self.menu.addAction('Проверить Kill Switch',self.test)
         self.runaction=self.menu.addAction('Открыть Antigravity',self.launch)
         self.menu.addSeparator()
         self.menu.addAction('Выйти из трея • оставить Bubble',QApplication.quit)
@@ -208,21 +218,102 @@ class Panel(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(5000)
         self.drafts={}
+        self.host_drafts={}
+        self.host_saved=''
         self.profile=None
         self.selector.currentIndexChanged.connect(self.select)
         self.select(0)
+    def host_path(self):
+        if self.profile=='t3':return self.t3_detected()
+        from herdr_host import resolve
+        try:return str(resolve(self.profile))
+        except (OSError,ValueError):return ''
+
+    def save_host(self):
+        if self.profile=='t3':return self.save_t3_path()
+        from herdr_host import save
+        try:
+            path=self.client.text().strip()
+            if not path:raise ValueError('Укажите путь к Herdr.')
+            self.host_saved=save(self.profile,path)
+            self.client.setText(self.host_saved)
+            self.message('Путь сохранён. Интернет доступен только агентам.')
+        except (ValueError,OSError):
+            self.message('Не удалось сохранить путь. Проверьте исполняемый файл Herdr.')
+
+    def t3_detected(self):
+        from t3_host import resolve_desktop,check_state,state_dir,desktop
+        from pathlib import Path
+        try:
+            return str(resolve_desktop())
+        except (ValueError,OSError):
+            # Check only the named desktop entry, not helpers or hidden engines.
+            # An explicitly saved selection and any state-integrity error win.
+            try:
+                state=state_dir()
+                check_state(state)
+                if (state/'desktop-path').exists():return ''
+                return str(desktop(Path.home()/'.local/opt/t3code/.runtime/squashfs-root/t3code'))
+            except (ValueError,OSError):return ''
+    def save_t3_path(self):
+        from t3_host import atomic,check_state,desktop,state_dir
+        from pathlib import Path
+        text=self.client.text().strip()
+        try:
+            path=str(desktop(text))
+        except (OSError,ValueError):
+            # Diagnostics only. Never invoke the selected file. desktop() decides acceptance.
+            try:
+                selected=Path(text).expanduser()
+                if not selected.is_absolute() or not selected.is_file():
+                    return self.message('Путь не сохранён: нужен абсолютный путь к существующему файлу, не к папке.')
+                if not os.access(selected,os.X_OK):
+                    return self.message('Путь не сохранён: у выбранного файла нет права на выполнение.')
+                with selected.open('rb') as f:header=f.read(4)
+                if header.startswith(b'#!'):
+                    return self.message('Путь не сохранён: выбран скрипт запуска, а не T3 Desktop. Выберите официальный T3 Code AppImage. Не запускайте внутренние файлы наугад.')
+                if header!=b'\x7fELF':
+                    return self.message('Путь не сохранён: файл не является Linux ELF или AppImage.')
+                return self.message('Путь не сохранён: рядом с этим ELF не найден resources/app.asar. Выберите официальный T3 Code AppImage.')
+            except (OSError,ValueError,RuntimeError):
+                return self.message('Путь не сохранён: файл не удалось прочитать. Проверьте выбранный путь и доступ.')
+        try:
+            state=state_dir()
+            check_state(state,create=True)
+            atomic(state/'desktop-path',path+'\n')
+        except ValueError as exc:
+            return self.message('Путь не сохранён: '+str(exc))
+        except OSError:
+            return self.message('Файл T3 распознан, но записать путь не удалось. Проверьте доступ к локальному каталогу состояния BubbleZip T3.')
+        self.host_saved=path
+        self.client.setText(path)
+        self.message('Путь к T3 Code сохранён для панели и ярлыка. Настройки маршрутов не менялись.')
+    def launch_host(self):
+        name=PANEL_PROFILES[self.profile]
+        path=self.client.text().strip()
+        if not path or self.dirty():
+            self.present()
+            return self.message('Укажите и сохраните путь к '+name+'.')
+        if self.host_path()!=path:
+            return self.message('Проверьте путь к '+name+'.')
+        args=([str(ROOT/'t3_host.py'),'--desktop',path] if self.profile=='t3' else
+              [str(ROOT/'herdr_host.py'),'--host',self.profile])
+        if not QProcess.startDetached(sys.executable,['-E','-s','-B',*args])[0]:
+            return self.message('Не удалось запустить '+name+'.')
+        self.message('Запрошен запуск '+name+' без внешнего подключения.')
+
     def pick_file(self,field):
-        title='Выберите файл агента для Herdr и ZCode' if field is self.agentcli else 'Выберите приложение'
+        title='Выберите файл агента для Herdr и T3 Code' if field is self.agentcli else 'Выберите приложение'
         path,_=QFileDialog.getOpenFileName(self,title,field.text() or os.path.expanduser('~'))
         if path:
             field.setText(path)
             field.setCursorPosition(0)
     def detect(self):
-        name=client_path(self.profile)
+        name=self.t3_detected() if self.profile=='t3' else client_path(self.profile)
         if name!=self.client.text():
             self.client.setText(name)
 
-        self.client.setPlaceholderText('Укажите путь к zcode.cjs или исполняемому файлу.' if self.profile=='zcodecli' else 'Не найдено. Проверьте установку.')
+        self.client.setPlaceholderText('Не найдено. Проверьте установку.')
     def config(self):
         cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()
@@ -232,6 +323,7 @@ class Panel(QWidget):
             cfg['agent_cli']=self.agentcli.text().strip()
         return cfg
     def subscription(self):
+        if self.profile in LOCAL_HOSTS:return
         if self.job.state()!=QProcess.ProcessState.NotRunning:return
         if not self.proxy.text().strip().startswith('https://'):
             self.message('Вставьте HTTPS-ссылку на подписку.')
@@ -254,31 +346,47 @@ class Panel(QWidget):
         self.agentcli.setCursorPosition(0)
         self.picker.restore(line,menu)
     def update_country(self):
+        if self.profile in LOCAL_HOSTS:return
         line=self.picker.line()
         self.country.setText(self.base['country'] if line and line==self.saved_line else '')
     def dirty(self):
+        if self.profile in LOCAL_HOSTS:return self.client.text().strip()!=self.host_saved
         return (self.config()!=self.base or self.picker.line()!=self.saved_line
                 or self.picker.snapshot()!=self.saved_menu)
     def select(self,index):
-        if self.profile:
+        if self.profile in LOCAL_HOSTS:self.host_drafts[self.profile]=self.client.text()
+        elif self.profile:
             self.drafts[self.profile]=(self.config(),self.proxy.text(),self.picker.snapshot())
-        self.profile=tuple(CLIENTS)[index]
+        self.profile=tuple(PANEL_PROFILES)[index]
+        local=self.profile in LOCAL_HOSTS
+        self.netbox.setVisible(not local)
+        self.pathlabel.setText('Путь к T3 Code Desktop (ELF или AppImage)' if self.profile=='t3' else 'Путь к приложению')
+        self.traytest.setVisible(not local)
+        self.testbtn.setVisible(not local)
+        self.savebtn.setToolTip('Сохранить только путь к приложению.' if local else
+            'Обновить настройки и ярлык. При изменении сети перезапускается только выбранный туннель.')
+        self.launchbtn.setText('Открыть '+self.selector.currentText())
+        self.runaction.setText(self.launchbtn.text())
         self.clirow.setVisible(self.profile in ('antigravity','chatgpt'))
         self.clilabel.setText('Путь к agy' if self.profile=='antigravity' else 'Путь к codex')
-        host=self.profile in ('zcode','zcodecli','herdr','herdrcli')
-        self.routes.setVisible(host)
-        if host:
+        self.routes.setVisible(local)
+        if local:
+            from shortcut import saved_region
             for name,(btn,caption) in self.routebuttons.items():
-                state=profile_paths(name)[0]
-                try:
-                    code=read(state)['country'] if (state/'proxy').stat().st_size else '—'
-                except (OSError,ValueError,KeyError):
-                    code='—'
-                btn.setText(caption+' · '+code)
-            self.hint.setText('Выберите агента выше, чтобы настроить его прокси. Встроенные запросы идут через профиль приложения.')
-        else:
-            command={'chatgpt':'codex','antigravity':'agy','claude':'claude'}[self.profile]
-            self.hint.setText('Этот профиль также использует внешняя команда '+command+' в Herdr и ZCode, запущенных через Bubble.')
+                btn.setText(caption+' · '+saved_region(name))
+            self.unit=self.secret=self.state=None
+            self.proxy.clear()
+            self.agentcli.clear()
+            self.russian.hide()
+            self.host_saved=self.host_path()
+            self.client.setText(self.host_drafts.get(self.profile,self.host_saved))
+            self.client.setPlaceholderText('Укажите исполняемый файл '+self.selector.currentText())
+            self.hint.setText('Нажмите на агента, чтобы выбрать маршрут. Страна на кнопке соответствует сохранённому профилю.')
+            self.refresh()
+            self.message('Для Git и загрузок используйте агента. Вход через обычный браузер использует сеть браузера.')
+            return
+        command={'chatgpt':'codex','antigravity':'agy','claude':'claude'}[self.profile]
+        self.hint.setText('Этот профиль использует команда '+command+' в Herdr и T3 Code, запущенных через Bubble.')
         self.state,self.unit=profile_paths(self.profile)
         self.secret=self.state/'proxy'
         self.base=read(self.state)
@@ -296,15 +404,14 @@ class Panel(QWidget):
         self.copybtn.setVisible(True)
         self.russian.setVisible(index==0)
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
-        self.client.setPlaceholderText('Путь к отдельному ZCode CLI или zcode.cjs' if self.profile=='zcodecli' else 'Введите путь или нажмите «Найти»')
-        self.launchbtn.setText('Открыть '+self.selector.currentText())
-        self.runaction.setText(self.launchbtn.text())
+        self.client.setPlaceholderText('Введите путь или нажмите «Найти»')
         self.refresh()
         self.message('Изменения не сохранены.' if self.dirty() else
                      'Проверка страны перед каждым запуском.' if self.secret.exists() else 'Для этого профиля пока нет прокси.')
     def copy_profile(self):
+        if self.profile in LOCAL_HOSTS:return
         choices={label:name for name,label in CLIENTS.items()
-                 if name!=self.profile and (profile_paths(name)[0]/'proxy').is_file()}
+                 if name not in LOCAL_HOSTS and name!=self.profile and (profile_paths(name)[0]/'proxy').is_file()}
         if not choices:
             self.message('Сначала сохраните прокси в другом профиле.')
             return
@@ -336,6 +443,12 @@ class Panel(QWidget):
         else:
             QApplication.quit()
     def refresh(self):
+        if self.profile in LOCAL_HOSTS:
+            label=PANEL_PROFILES[self.profile]+'  /  Без внешней сети'
+            self.status.setText(label)
+            self.status.setStyleSheet('color:#a7b6cc')
+            self.tray.setToolTip('BubbleZip · '+label)
+            return
         active=current(self.unit)
         status='●  Bubble работает' if active else '○  Bubble не запущен'
         self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
@@ -348,6 +461,7 @@ class Panel(QWidget):
     def save(self):
         import updater
         if updater.updating():return self.message('Идёт установка обновления.')
+        if self.profile in LOCAL_HOSTS:return self.save_host()
         cfg=self.config()
         try:
             validate(cfg)
@@ -356,9 +470,7 @@ class Panel(QWidget):
                               (agent.lower().endswith('.exe') if os.name=='nt' else os.access(agent,os.X_OK))):
                 raise ValueError('Укажите исполняемый файл агента или очистите поле для автопоиска.')
             path=cfg.get('client')
-            if self.profile=='zcodecli' and path and path.lower().replace(chr(92),'/').endswith('/resources/glm/zcode.cjs'):
-                raise ValueError('Нужен отдельный ZCode CLI. Встроенный модуль ZCode не содержит терминальный интерфейс.')
-            if path and not (os.path.isabs(path) and os.path.isfile(path) and (os.access(path,os.X_OK) or (self.profile=='zcodecli' and path.endswith('.cjs')))):
+            if path and not (os.path.isabs(path) and os.path.isfile(path) and (os.access(path,os.X_OK))):
                 raise ValueError('Укажите полный путь к исполняемому файлу.')
             line=self.picker.line()
             if self.picker.items and not line:
@@ -371,6 +483,7 @@ class Panel(QWidget):
         except ValueError as e:self.message(str(e))
         except (OSError,subprocess.TimeoutExpired):self.message('Не удалось сохранить настройки. Проверьте доступ к службе.')
     def ready(self):
+        if self.profile in LOCAL_HOSTS:return False
         if self.job.state()!=QProcess.ProcessState.NotRunning:return False
         if self.picker.items and not self.picker.line():
             self.present()
@@ -386,6 +499,7 @@ class Panel(QWidget):
             self.present()
             self.start('check')
     def launch(self):
+        if self.profile in LOCAL_HOSTS:return self.launch_host()
         if self.ready():
             if not self.client.text() and not client_path(self.profile):
                 self.present()
@@ -460,6 +574,7 @@ if __name__=='__main__':
         if names:
             subprocess.run(['systemctl','--user','import-environment',*names],capture_output=True)
             for name in CLIENTS:
+                if name in LOCAL_HOSTS:continue
                 state,unit=profile_paths(name)
                 if (state/'proxy').is_file() and control(unit,'is-enabled').returncode==0:
                     control(unit,'start','--no-block')

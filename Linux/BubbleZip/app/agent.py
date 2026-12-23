@@ -50,6 +50,11 @@ def run():
                TZ=cfg['zone'], LANG=locale+'.UTF-8', LC_ALL=locale+'.UTF-8', LOCPATH=str(state/'locales'),
                DISABLE_UPDATES='1', DISABLE_INSTALLATION_CHECKS='1', BUBBLE_DATA=str(state),
                PATH=env.get('PATH','').replace('/run/bubble-bin:', ''))
+    if os.environ.get('BUBBLE_T3_LOCAL_UI')=='1':
+        # T3 uses the selected egress only. Do not change language or timezone.
+        for key in ('TZ','LANG','LC_ALL','LOCPATH','DISABLE_UPDATES','DISABLE_INSTALLATION_CHECKS'):
+            env.pop(key,None)
+            if key in os.environ:env[key]=os.environ[key]
     resolver = 'resolv-proxy.conf' if cfg.get('doh') == '' else 'resolv.conf'
     args = ['/usr/bin/bwrap','--die-with-parent','--unshare-user','--unshare-net','--unshare-pid',
             '--unshare-ipc','--cap-add','CAP_NET_ADMIN','--cap-add','CAP_NET_BIND_SERVICE',

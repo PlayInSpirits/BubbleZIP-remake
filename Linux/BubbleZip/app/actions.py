@@ -41,6 +41,9 @@ def checked_save():
 
 def main():
     mode=sys.argv[1]
+    if PROFILE in ('herdr','herdrcli'):
+        if mode!='launch':result('У Herdr нет собственного подключения.',1)
+        os.execv(sys.executable,[sys.executable,'-E','-s','-B',str(ROOT/'herdr_host.py'),'--host',PROFILE])
     if mode=='save':
         cfg=checked_save()
     else:
@@ -67,6 +70,8 @@ def main():
             report='Не удалось обновить перевод или ярлык. Проверьте права и резервную копию.'
         if mode=='appearance':result(report)
     if mode=='save':
+        from shortcut import sync_t3
+        sync_t3()
         if PROFILE!='antigravity':
             from shortcut import sync_profile
             sync_profile(PROFILE)
@@ -84,19 +89,11 @@ def main():
         try:binary=executable()
         except OSError:result('Приложение не найдено. Проверьте установку.',1)
         if not valid_binary(PROFILE,binary):result('Проверьте путь к приложению.',1)
-        if PROFILE=='zcodecli' and binary.suffix=='.cjs' and not shutil.which('node'):
-            result('Для запуска zcode.cjs нужен Node.js.',1)
         if PROFILE in TERMINALS and not any(shutil.which(x) for x in (('foot',) if os.environ.get('WAYLAND_DISPLAY') else ())+('kitty','alacritty','xterm')):
             result('Установите терминал kitty, alacritty, xterm или foot для Wayland.',1)
         if NATIVE and PROFILE=='antigravity':
             if subprocess.call([str(HOME/'Documents/Antigravity-Bubble/launch.sh')]):result('Служба не запустилась.',1)
             result('Запуск запрошен. Bubble проверит страну выхода.')
-        # A standby process may predate a newly installed or moved CLI. Refresh
-        # only an idle launcher so the new mount list is ready before first use.
-        if PROFILE in ('herdr','herdrcli','zcode','zcodecli') and not ctl('is-active').returncode:
-            status=ctl('show','-p','StatusText','--value')
-            if not status.returncode and not status.stdout.strip() and ctl('restart').returncode:
-                result('Не удалось подготовить маршруты агентов.',1)
         for _ in range(3):
             if not ctl('start').returncode and not ctl('reload').returncode:
                 result('Запуск запрошен. Bubble проверит страну перед открытием.')

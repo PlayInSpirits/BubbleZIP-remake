@@ -8,11 +8,12 @@ HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
 NATIVE = (ROOT/'native').exists()
 CLIENTS = {'antigravity':'Antigravity', 'claude':'Claude Code', 'chatgpt':'ChatGPT',
-            'zcode':'ZCode', 'zcodecli':'ZCode CLI', 'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
-TERMINALS = ('claude','zcodecli','herdrcli')
+            'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
+TERMINALS = ('claude','herdrcli')
 PROFILE = os.environ.get('BUBBLE_PROFILE','antigravity')
 def profile_paths(name):
-    if name in ('herdr','zcode','herdrcli','zcodecli'):return HOME/'.local/share'/('bubblezip-'+name),'bubblezip-'+name+'.service'
+    if name not in CLIENTS:raise ValueError('Неизвестный профиль.')
+    if name in ('herdr','herdrcli'):return HOME/'.local/share'/('bubblezip-'+name),'bubblezip-'+name+'.service'
     if name=='chatgpt':return HOME/'.local/share/bubblezip-chatgpt','bubblezip-chatgpt.service'
     if name=='claude':
         return HOME/'.local/share/bubblezip-claude','bubblezip-claude.service'
