@@ -1,12 +1,12 @@
 import os, sys, json, subprocess, shutil
 from zoneinfo import available_timezones
 from PyQt6.QtWidgets import (QApplication,QFileDialog,QInputDialog,QWidget,QLabel,QLineEdit,QComboBox,QVBoxLayout,
-    QHBoxLayout,QPushButton,QCheckBox,QFrame,QMessageBox)
-from PyQt6.QtCore import QTimer,QProcess,QLockFile,Qt
+    QHBoxLayout,QPushButton,QCheckBox,QFrame,QMessageBox,QBoxLayout,QScrollArea)
+from PyQt6.QtCore import QTimer,QProcess,QLockFile,Qt,QEvent
 from PyQt6.QtNetwork import QLocalServer,QLocalSocket
 from PyQt6.QtGui import QIcon
 from settings import CLIENTS,ROOT,profile_paths,LANGS,read,validate,write,proxy_line
-from installation import executable
+from installation import executable,desktop_executable,valid_desktop
 from subscriptions import ServerPicker, load_menu, save_menu
 
 from bubble import current, running, python
@@ -24,8 +24,8 @@ class Panel(QWidget):
         from updater import VERSION
         self.setWindowTitle('BubbleZip '+VERSION)
         self.setWindowIcon(icon)
-        self.resize(630,724)
-        self.setMinimumWidth(495)
+        self.resize(600,724)
+        self.setMinimumSize(360,260)
         self.setStyleSheet("""
         QWidget {background:#101622;color:#edf3ff;font:14px 'Inter','DejaVu Sans'}
         QLabel {background:transparent}
@@ -33,22 +33,49 @@ class Panel(QWidget):
         QLabel#muted {color:#a7b6cc;font-size:13px}
         QLabel#status {color:#6be4c6;font-weight:600}
         QFrame#card {background:#192437;border:1px solid #2c3b50;border-radius:16px}
-        QLineEdit,QComboBox,QPushButton {background:#1d293c;border:1px solid #35445c;border-radius:9px;padding:10px}
-        QComboBox QLineEdit {border:0;padding:0}
+        QLineEdit,QComboBox,QPushButton {background:#1d293c;border:1px solid #35445c;border-radius:9px;padding:10px;min-height:18px}
+        QScrollArea {border:0;background:#101622}
+        QScrollBar:vertical {background:#101622;width:10px;margin:2px}
+        QScrollBar::handle:vertical {background:#35445c;min-height:24px;border-radius:4px}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent}
+        QComboBox {padding-right:30px}
+        QComboBox QLineEdit {border:0;padding:0;background:transparent}
+        QComboBox::drop-down {subcontrol-origin:padding;subcontrol-position:top right;width:28px;border:none;background:transparent}
+        QComboBox::down-arrow {image:url("@chevron@");width:12px;height:12px}
+        QComboBox::down-arrow:disabled {image:url("@chevron@")}
         QLineEdit:focus,QComboBox:focus {border:1px solid #60dbc7}
         QPushButton {font-weight:600;padding:11px 15px}
         QPushButton:hover {background:#304361}
         QPushButton#main {background:#6be4c6;color:#102637;border:0}
         QPushButton#main:hover {background:#92f6db}
         QPushButton:disabled {color:#8594aa}
-        """)
-        box=QVBoxLayout(self)
+        """.replace('@chevron@',(ROOT/'chevron-down.svg').as_posix()))
+        outer=QVBoxLayout(self)
+        outer.setContentsMargins(0,0,0,0)
+        self.scroll=QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        outer.addWidget(self.scroll)
+        self.content=QWidget()
+        self.content.setMaximumWidth(960)
+        self.scroll.setWidget(self.content)
+        box=QVBoxLayout(self.content)
+        self.content_layout=box
         box.setContentsMargins(24,16,24,16)
         box.setSpacing(8)
+        self.responsive_rows=[]
+        self.compact=None
+        self.path_compact=None
         def row(parent):
             r=QHBoxLayout()
             r.setSpacing(10)
             parent.addLayout(r)
+            return r
+        def responsive(parent):
+            r=row(parent)
+            self.responsive_rows.append(r)
             return r
         def label(parent,text,style=''):
             l=QLabel(text)
@@ -60,36 +87,46 @@ class Panel(QWidget):
             b.clicked.connect(callback)
             parent.addWidget(b)
             return b
-        top=row(box)
-        label(top,'').setPixmap(icon.pixmap(44,44))
-        label(top,'BubbleZip '+VERSION,'brand')
-        top.addStretch()
-        label(top,'ПРОФИЛЬ','muted')
+        top=responsive(box)
+        brand=QHBoxLayout()
+        top.addLayout(brand)
+        label(brand,'').setPixmap(icon.pixmap(44,44))
+        label(brand,'BubbleZip '+VERSION,'brand')
+        brand.addStretch()
+        profile_row=QHBoxLayout()
+        top.addLayout(profile_row)
+        label(profile_row,'ПРОФИЛЬ','muted')
         self.selector=QComboBox()
         self.selector.addItems(list(CLIENTS.values()))
-        top.addWidget(self.selector)
+        profile_row.addWidget(self.selector,1)
         card=QFrame()
         card.setObjectName('card')
         box.addWidget(card)
         info=QVBoxLayout(card)
         info.setContentsMargins(17,10,17,10)
         self.status=label(info,'','status')
+        self.status.setWordWrap(True)
         self.note=label(info,'','muted')
         self.note.setWordWrap(True)
         self.note.setMinimumHeight(36)
-        pr=row(box)
+        self.netbox=QWidget()
+        box.addWidget(self.netbox)
+        net=QVBoxLayout(self.netbox)
+        net.setContentsMargins(0,0,0,0)
+        net.setSpacing(8)
+        pr=responsive(net)
         label(pr,'Прокси или VPN')
-        pr.addStretch()
+        # A stretch in a vertical row would waste height.
         self.copybtn=button(pr,'Скопировать из профиля…',self.copy_profile)
         self.proxy=QLineEdit()
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
-        link=row(box)
+        link=responsive(net)
         link.addWidget(self.proxy,1)
         self.nodes=button(link,'Серверы',self.subscription)
         self.nodes.setToolTip('Загрузить или обновить список серверов по HTTPS через сеть компьютера.')
         self.picker=ServerPicker(self.proxy,self.nodes)
-        box.addWidget(self.picker)
-        dns=row(box)
+        net.addWidget(self.picker)
+        dns=responsive(net)
         label(dns,'DNS · DoH','muted')
         self.doh=QComboBox()
         self.doh.setEditable(True)
@@ -100,7 +137,7 @@ class Panel(QWidget):
         self.doh.setToolTip('Очистите поле для DNS через прокси или укажите HTTPS-адрес DoH.')
         dns.addWidget(self.doh,1)
         cfg=read()
-        cols=row(box)
+        cols=responsive(net)
         def field(name):
             v=QVBoxLayout()
             cols.addLayout(v)
@@ -109,18 +146,19 @@ class Panel(QWidget):
         self.country=QLineEdit(cfg['country'])
         self.country.setReadOnly(True)
         self.country.setPlaceholderText('Авто')
+        self.country.setToolTip('Страна определяется при сохранении. Смена страны у знакомого прокси блокирует запуск.')
         self.picker.changed.connect(self.update_country)
         self.picker.combo.activated.connect(lambda _:self.message(
             'Нажмите «Сохранить и применить» для проверки страны.' if self.dirty()
             else 'Сервер уже выбран для этого профиля.'))
-        self.country.setFixedWidth(74)
+        self.country.setMinimumWidth(74)
         field('Страна').addWidget(self.country)
         self.zone=QComboBox()
         self.zone.setEditable(True)
         self.zone.addItems(sorted(available_timezones()))
         self.doh.setCurrentText(cfg.get('doh','https://9.9.9.9/dns-query'))
         self.zone.setCurrentText(cfg['zone'])
-        self.zone.setMinimumWidth(210)
+        self.zone.setMinimumWidth(140)
         self.zone.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         field('Часовой пояс').addWidget(self.zone)
         self.lang=QComboBox()
@@ -141,37 +179,52 @@ class Panel(QWidget):
         self.russian.setChecked(installed())
         self.russian.setToolTip('Офлайн-перевод. Заменяет файлы клиента и отключает его автоматическую проверку обновлений. Снимите отметку для возврата оригинала.')
         box.addWidget(self.russian)
-        label(box,'Путь к приложению','muted')
-        r=row(box)
+        r=responsive(box)
+        self.pathlabel=label(r,'Путь к приложению','muted')
+        self.pathlabel.setWordWrap(True)
         self.client=QLineEdit()
         self.client.textChanged.connect(self.client.setToolTip)
-        self.client.setPlaceholderText('Введите путь или нажмите «Найти»')
+        self.client.setPlaceholderText('Выбор или автопоиск пути')
         r.addWidget(self.client,1)
-        button(r,'Найти',self.detect)
-        button(r,'Выбрать…',lambda:self.pick_file(self.client))
+        path_buttons=QHBoxLayout()
+        r.addLayout(path_buttons)
+        for b in (button(path_buttons,'Найти',self.detect),button(path_buttons,'Выбрать…',lambda:self.pick_file(self.client))):
+            b.setStyleSheet('padding:11px 10px')
+        self.path_row=r
         self.clirow=QWidget()
         cli=QHBoxLayout(self.clirow)
         cli.setContentsMargins(0,0,0,0)
         cli.setSpacing(10)
+        self.responsive_rows.append(cli)
         self.clilabel=label(cli,'','muted')
+        self.clilabel.setWordWrap(True)
         self.agentcli=QLineEdit()
         self.agentcli.setClearButtonEnabled(True)
         self.agentcli.textChanged.connect(self.agentcli.setToolTip)
-        self.agentcli.setPlaceholderText('Автопоиск для Herdr и ZCode')
+        self.agentcli.setPlaceholderText('Выбор или автопоиск пути')
         cli.addWidget(self.agentcli,1)
-        button(cli,'Найти',lambda:self.detect(cli=True))
-        button(cli,'Выбрать…',lambda:self.pick_file(self.agentcli))
+        cli_buttons=QHBoxLayout()
+        cli.addLayout(cli_buttons)
+        for b in (button(cli_buttons,'Найти',lambda:self.detect(cli=True)),button(cli_buttons,'Выбрать…',lambda:self.pick_file(self.agentcli))):
+            b.setStyleSheet('padding:11px 10px')
+        self.cli_layout=cli
+        self.path_buttons=path_buttons
         box.addWidget(self.clirow)
-        r=row(box)
+        r=responsive(box)
         self.savebtn=button(r,'Сохранить и применить',self.save)
         self.savebtn.setToolTip('Обновить настройки и ярлык в меню «Пуск». При изменении сети перезапускается только выбранный туннель.')
         self.testbtn=button(r,'Проверить Kill Switch',self.test)
         self.testbtn.setToolTip('Проверить страну и прямые TCP-подключения IPv4 и IPv6 в Sandboxie')
-        self.launchbtn=button(box,'Открыть Antigravity',self.launch)
+        launch_row=responsive(box)
+        self.launchbtn=button(launch_row,'Открыть Antigravity',self.launch)
+        self.desktopbtn=button(launch_row,'Открыть Claude Desktop',self.launch_desktop)
+        self.desktopbtn.setObjectName('main')
+        self.desktopbtn.hide()
         self.launchbtn.setObjectName('main')
         self.routes=QWidget()
         routebox=QHBoxLayout(self.routes)
         routebox.setSpacing(8)
+        self.responsive_rows.append(routebox)
         routebox.setContentsMargins(0,0,0,0)
         self.routebuttons={}
         for name,caption in [('chatgpt','Codex'),('claude','Claude Code'),('antigravity','Antigravity')]:
@@ -182,6 +235,7 @@ class Panel(QWidget):
         box.addWidget(self.routes)
         self.hint=label(box,'','muted')
         self.hint.setWordWrap(True)
+        box.addStretch(1)
         self.job=QProcess(self)
         self.node_timer=QTimer(self)
         self.node_timer.setSingleShot(True)
@@ -195,6 +249,37 @@ class Panel(QWidget):
         self.profile=None
         self.selector.currentIndexChanged.connect(self.select)
         self.select(0)
+        self.scroll.viewport().installEventFilter(self)
+        self.adapt_layout(self.scroll.viewport().width())
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type()==QEvent.Type.Resize:
+            self.adapt_layout(event.size().width())
+        return super().eventFilter(watched,event)
+
+    def adapt_layout(self, width):
+        # Use logical pixels (Qt scales these with the display DPI). Hysteresis
+        # avoids oscillation when the vertical scrollbar appears/disappears.
+        compact=width < (565 if self.compact else 545)
+        margin=14 if compact else 24
+        label_width=max(137,self.pathlabel.fontMetrics().horizontalAdvance('Путь к CLI Antigravity')+6)
+        input_width=self.client.fontMetrics().horizontalAdvance('Выбор или автопоиск пути')+24
+        path_min=2*margin+label_width+input_width+self.path_buttons.minimumSize().width()+20
+        path_compact=compact or width < path_min
+        if compact==self.compact and path_compact==self.path_compact:return
+        self.compact=compact
+        self.path_compact=path_compact
+        direction=QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        for row_layout in self.responsive_rows:row_layout.setDirection(direction)
+        path_direction=QBoxLayout.Direction.TopToBottom if path_compact else QBoxLayout.Direction.LeftToRight
+        for path_row in (self.path_row,self.cli_layout):path_row.setDirection(path_direction)
+        self.content_layout.setContentsMargins(margin,16,margin,16)
+        self.country.setMaximumWidth(16777215 if compact else 100)
+        for path_label in (self.pathlabel,self.clilabel):
+            path_label.setMinimumWidth(0 if path_compact else label_width)
+            path_label.setMaximumWidth(16777215 if path_compact else label_width)
+        self.content.updateGeometry()
+
     def pick_file(self,field):
         title='Выберите файл агента для Herdr и ZCode' if field is self.agentcli else 'Выберите приложение'
         path,_=QFileDialog.getOpenFileName(self,title,field.text() or os.path.expanduser('~'))
@@ -206,6 +291,9 @@ class Panel(QWidget):
         field=self.agentcli if cli else self.client
         if not field.isEnabled():return
         default='' if cli else (client_path(self.profile))
+        if self.profile=='claude':
+            try:default=str(executable('claude',discover=True) if cli else desktop_executable(discover=True))
+            except OSError:default=''
         paths=discover(self.profile,cli,(field.text(),default))
         if not paths:
             return self.message('Ничего не найдено. Укажите файл через «Выбрать…».')
@@ -215,9 +303,13 @@ class Panel(QWidget):
         cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()
         if url!='https://9.9.9.9/dns-query':cfg['doh']=url
-        if self.client.text().strip():cfg['client']=self.client.text().strip()
-        if self.profile in ('antigravity','chatgpt') and self.agentcli.text().strip():
-            cfg['agent_cli']=self.agentcli.text().strip()
+        if self.profile=='claude':
+            if self.client.text().strip():cfg['desktop_client']=self.client.text().strip()
+            if self.agentcli.text().strip():cfg['client']=self.agentcli.text().strip()
+        else:
+            if self.client.text().strip():cfg['client']=self.client.text().strip()
+            if self.profile in ('antigravity','chatgpt') and self.agentcli.text().strip():
+                cfg['agent_cli']=self.agentcli.text().strip()
         return cfg
     def subscription(self):
         if self.job.state()!=QProcess.ProcessState.NotRunning:return
@@ -237,8 +329,8 @@ class Panel(QWidget):
         self.doh.setCurrentText(cfg.get('doh','https://9.9.9.9/dns-query'))
         self.zone.setCurrentText(cfg['zone'])
         self.lang.setCurrentText(cfg['language'])
-        self.client.setText(cfg.get('client',''))
-        self.agentcli.setText(cfg.get('agent_cli',''))
+        self.client.setText(cfg.get('desktop_client' if self.profile=='claude' else 'client',''))
+        self.agentcli.setText(cfg.get('client' if self.profile=='claude' else 'agent_cli',''))
         self.agentcli.setCursorPosition(0)
         self.picker.restore(line,menu)
     def update_country(self):
@@ -251,8 +343,11 @@ class Panel(QWidget):
         if self.profile:
             self.drafts[self.profile]=(self.config(),self.proxy.text(),self.picker.snapshot())
         self.profile=tuple(CLIENTS)[index]
-        self.clirow.setVisible(self.profile in ('antigravity','chatgpt'))
-        self.clilabel.setText('Путь к agy' if self.profile=='antigravity' else 'Путь к codex')
+        self.clirow.setVisible(self.profile in ('antigravity','chatgpt','claude'))
+        self.pathlabel.setText('Путь к '+('Claude Desktop' if self.profile=='claude' else self.selector.currentText()))
+        self.clilabel.setText('Путь к CLI '+self.selector.currentText())
+        self.clilabel.setToolTip({'antigravity':'Исполняемый файл agy','chatgpt':'Исполняемый файл codex','claude':'Исполняемый файл claude'}.get(self.profile,''))
+        self.desktopbtn.setVisible(self.profile=='claude')
         host=self.profile in ('zcode','zcodecli','herdr','herdrcli')
         self.routes.setVisible(host)
         if host:
@@ -265,8 +360,8 @@ class Panel(QWidget):
                 btn.setText(caption+' · '+code)
             self.hint.setText('Выберите агента выше, чтобы настроить его прокси. Встроенные запросы идут через профиль приложения.')
         else:
-            command={'chatgpt':'codex','antigravity':'agy','claude':'claude'}[self.profile]
-            self.hint.setText('Этот профиль также использует внешняя команда '+command+' в Herdr и ZCode, запущенных через Bubble.')
+            command={'chatgpt':'codex','antigravity':'agy','claude':'claude code'}[self.profile]
+            self.hint.setText('Herdr и ZCode, запущенные через Bubble, используют этот профиль '+command+', если он настроен')
         self.state,self.unit=profile_paths(self.profile)
         self.secret=self.state/'proxy'
         self.base=read(self.state)
@@ -284,8 +379,9 @@ class Panel(QWidget):
         self.copybtn.setVisible(True)
         self.russian.setVisible(index==0)
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
-        self.client.setPlaceholderText('Путь к отдельному ZCode CLI или zcode.cjs' if self.profile=='zcodecli' else 'Введите путь или нажмите «Найти»')
-        self.launchbtn.setText('Открыть '+self.selector.currentText())
+        self.client.setPlaceholderText('Выбор или автопоиск пути')
+        self.client.setToolTip('Путь к отдельному ZCode CLI или zcode.cjs' if self.profile=='zcodecli' else self.client.text())
+        self.launchbtn.setText('Открыть '+self.selector.currentText()+(' CLI' if self.profile=='claude' else ''))
         self.refresh()
         self.message('Изменения не сохранены.' if self.dirty() else
                      'Проверка страны перед каждым запуском.' if self.secret.exists() else 'Для этого профиля пока нет прокси.')
@@ -305,8 +401,14 @@ class Panel(QWidget):
         except (ValueError,OSError,IndexError):
             self.message('Не удалось прочитать профиль.')
             return
-        cfg['client']=self.client.text()
-        cfg['agent_cli']=self.agentcli.text()
+        cfg.pop('desktop_client',None)
+        if self.profile=='claude':
+            cfg['desktop_client']=self.client.text()
+            cfg['client']=self.agentcli.text()
+            cfg.pop('agent_cli',None)
+        else:
+            cfg['client']=self.client.text()
+            cfg['agent_cli']=self.agentcli.text()
         cfg['doh']=self.doh.currentText()
         menu=load_menu(source,line)
         self.populate(cfg,line,menu)
@@ -339,6 +441,8 @@ class Panel(QWidget):
                               (agent.lower().endswith('.exe') if os.name=='nt' else os.access(agent,os.X_OK))):
                 raise ValueError('Укажите исполняемый файл агента или очистите поле для автопоиска.')
             path=cfg.get('client')
+            if self.profile=='claude' and cfg.get('desktop_client') and not valid_desktop(cfg['desktop_client'],path):
+                raise ValueError('Укажите отдельный исполняемый файл Claude Desktop, не Claude CLI.')
             if self.profile=='zcodecli' and path and path.lower().replace(chr(92),'/').endswith('/resources/glm/zcode.cjs'):
                 raise ValueError('Нужен отдельный ZCode CLI. Встроенный модуль ZCode не содержит терминальный интерфейс.')
             if path and not (os.path.isabs(path) and os.path.isfile(path) and (path.lower().endswith('.exe') or (self.profile=='zcodecli' and path.lower().endswith('.cjs')))):
@@ -370,14 +474,22 @@ class Panel(QWidget):
             self.start('check')
     def launch(self):
         if self.ready():
-            if not self.client.text() and not client_path(self.profile):
+            field=self.agentcli if self.profile=='claude' else self.client
+            if not field.text() and not client_path(self.profile):
                 self.present()
                 self.message('Приложение не найдено. Проверьте установку.')
                 return
             self.start('launch')
+    def launch_desktop(self):
+        if self.profile!='claude' or not self.ready():return
+        try:desktop_executable()
+        except OSError:
+            self.present()
+            return self.message('Claude Desktop не найден. Укажите отдельный путь к приложению и сохраните настройки.')
+        self.start('launch-desktop')
     def start(self,kind,draft=None):
         self.kind=kind
-        self.message({'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','save':'Применяем настройки…'}[kind])
+        self.message({'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','launch-desktop':'Запрашиваем запуск Claude Desktop через Bubble…','save':'Применяем настройки…'}[kind])
         for b in self.findChildren(QPushButton):b.setEnabled(False)
         self.selector.setEnabled(False)
         for w in (self.country,self.zone,self.lang,self.proxy,self.picker,self.doh,self.client,self.agentcli,self.russian):w.setEnabled(False)
@@ -443,5 +555,5 @@ if __name__=='__main__':
         server.nextPendingConnection().deleteLater()
         panel.present()
     server.newConnection.connect(reopen)
-    if '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable():panel.present()
+    panel.present()
     sys.exit(app.exec())

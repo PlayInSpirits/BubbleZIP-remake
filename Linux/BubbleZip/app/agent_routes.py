@@ -37,6 +37,10 @@ class Snapshot:
         selected = cli_path(profile,cfg)
         if selected and (not os.path.isabs(selected) or not os.path.isfile(selected) or not os.access(selected,os.X_OK)):
             raise guard.Blocked('Выбранный файл агента недоступен. Проверьте путь в BubbleZip.')
+        if profile=='claude' and selected:
+            from installation import valid_binary
+            if not valid_binary('claude',Path(selected)):
+                raise guard.Blocked('Для Claude Code CLI выбран файл Claude Desktop.')
         self.cfg['agent_cli'] = selected
         self.signature = guard.digest(self.line + json.dumps(self.cfg, sort_keys=True))
 
@@ -179,7 +183,7 @@ async def listen(path, profile, tasks):
 NAMES = {'agy':'antigravity', 'claude':'claude', 'codex':'chatgpt'}
 
 
-def prepare(folder, args, env, *, pin_all=False):
+def prepare(folder, args, env, *, pin_all=False, masked_dirs=()):
     routes = folder / 'routes'
     routes.mkdir(mode=0o700)
     original = []
@@ -201,13 +205,18 @@ def prepare(folder, args, env, *, pin_all=False):
         for file in candidates:
             if not file.is_file() or not os.access(file, os.X_OK):
                 continue
-            target = str(file.resolve())
+            # Explicitly restore a selected CLI at its visible path when its
+            # home is inside a masked routing directory. Do not mount any
+            # neighboring profile data or secrets.
+            raw=file.absolute()
+            in_mask=any(raw.is_relative_to(Path(d)) for d in masked_dirs)
+            target = str(raw if in_mask else file.resolve())
             if target in original:
                 continue
             # A package manager's shared shim (mise, node, etc.) is not
             # specific to this agent. Only bind agent-specific files.
             dest = Path(target)
-            if (dest.name.split('.')[0] == name or dest.name.startswith(name+'-')
+            if (in_mask or dest.name.split('.')[0] == name or dest.name.startswith(name+'-')
                     or (name=='claude' and dest.parent==HOME/'.local/share/claude/versions')):
                 original.append(target)
             commands.setdefault(name, str(file))

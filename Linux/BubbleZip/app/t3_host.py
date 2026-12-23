@@ -118,17 +118,27 @@ def plan(binary,folder,state,env,prepare,host='t3'):
           '--bind','/','/','--proc','/proc','--dev-bind','/dev','/dev',
           '--tmpfs','/tmp','--tmpfs','/var/tmp','--tmpfs','/dev/shm','--tmpfs','/run','--perms','0700','--dir',str(runtime),
           '--ro-bind',str(endpoint),str(endpoint),'--ro-bind',str(ROOT),str(ROOT)]
-    # Preserve the behavior of v1.4's existing agent broker. Do not copy any
-    # credentials into the parent's environment or a T3 configuration file.
-    prepare(folder,args,env,pin_all=True)
-    # Obscure routing credentials for all current AND obsolete profile dirs.
-    # Avoid hiding already-bound CLI executables inside a profile's cli/.
-    for d in {profile_paths(p)[0] for p in PROFILES}|set((Path.home()/'.local/share').glob('bubblezip-*'))|{Path.home()/'.local/share/antigravity-bubble',Path.home()/'.local/share/bubblezip'}:
+    # Mount whole routing-data directories before mapping exact agent binaries.
+    # File bind mounts can be lost when another namespace atomically replaces
+    # the file. Stable directory mounts hide both existing and future secrets.
+    profiles={profile_paths(p)[0] for p in PROFILES}|{Path.home()/'.local/share/antigravity-bubble',Path.home()/'.local/share/bubblezip'}
+    profiles.update(d for d in (Path.home()/'.local/share').glob('bubblezip-*') if (d/'proxy').is_file())
+    masked=profiles-{state}
+    for d in sorted(masked,key=str):
+        if d.is_symlink():raise ValueError('Недопустимая ссылка на профиль BubbleZip.')
+        d.mkdir(mode=0o700,parents=True,exist_ok=True)
+        args.extend(['--tmpfs',str(d)])
+    prepare(folder,args,env,pin_all=True,masked_dirs=masked)
+    for d in sorted(masked,key=str):args.extend(['--remount-ro',str(d)])
+    # Herdr's own state is needed by its app; its old proxy is not in active use.
+    if state in profiles:
         for field in ('proxy','settings.json'):
-            f=d/field
+            f=state/field
             if f.is_file():args.extend(['--ro-bind','/dev/null',str(f)])
     for d in (SUBSCRIPTIONS,DIRECTORY):
-        if d.is_dir():args+=['--tmpfs',str(d),'--remount-ro',str(d)]
+        if d.is_symlink():raise ValueError('Недопустимая ссылка на каталог маршрутов.')
+        d.mkdir(mode=0o700,parents=True,exist_ok=True)
+        args+=['--tmpfs',str(d),'--remount-ro',str(d)]
     if binary.name.lower().endswith('.appimage'):env['APPIMAGE_EXTRACT_AND_RUN']='1'
     if host!='t3':
         env.pop('T3CODE_HOME',None)

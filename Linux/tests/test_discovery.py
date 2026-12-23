@@ -48,7 +48,7 @@ class Selection(unittest.TestCase):
         panel.populate(cfg,'')
         self.assertEqual(panel.client.text(),cfg['client'])
         self.assertIn(str(target/'agy'),discover('antigravity',True))
-        self.assertIn(str(target/'claude'),discover('claude'))
+        self.assertIn(str(target/'claude'),discover('claude',True))
         self.assertFalse(marker.exists())
 del Base
 if __name__=='__main__':unittest.main()

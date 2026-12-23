@@ -4,11 +4,12 @@ from pathlib import Path
 from guard import require
 require()
 name,exe,port,zone,lang=sys.argv[1:6]
+desktop=name=='claude' and sys.argv[6:]==['desktop']
 url='http://127.0.0.1:'+port
 env={k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')}
 env.update(HTTP_PROXY=url,HTTPS_PROXY=url,ALL_PROXY=url,NO_PROXY='localhost,127.0.0.1',
            TZ=zone,LANG=lang.replace('-','_')+'.UTF-8',LANGUAGE=lang,NODE_USE_ENV_PROXY='1')
-home=Path(env['LOCALAPPDATA'])/'BubbleZipClient'/name
+home=Path(env['LOCALAPPDATA'])/'BubbleZipClient'/(name+'-desktop' if desktop else name)
 home.mkdir(parents=True,exist_ok=True)
 if name=='chatgpt':
     env.update(CODEX_HOME=str(home/'codex'))
@@ -20,7 +21,7 @@ if name in HOSTS:
         if key.startswith(('HERDR_','HC_')):env.pop(key,None)
 args=[exe]
 flags=0
-if name in ('claude','herdrcli','zcodecli'):
+if name in ('claude','herdrcli','zcodecli') and not desktop:
     flags=subprocess.CREATE_NEW_CONSOLE
     if name=='herdrcli':args.extend(['--session','bubblezip'])
     if name=='zcodecli' and exe.lower().endswith('.cjs'):

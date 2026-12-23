@@ -58,7 +58,7 @@ class UITests(unittest.TestCase):
         for key in ('chatgpt','claude','antigravity'):
             self.select()
             b,caption=p.routebuttons[key];self.assertTrue(b.isVisible());b.click()
-            self.assertEqual(p.profile,key);self.assertEqual(p.launchbtn.text(),'Открыть '+settings.CLIENTS[key])
+            self.assertEqual(p.profile,key);self.assertEqual(p.launchbtn.text(),'Открыть Claude Code CLI' if key=='claude' else 'Открыть '+settings.CLIENTS[key])
     def test_save_uses_only_t3_path_and_survives_reopen(self):
         p=self.panel;self.select();exe=self.fake_desktop();p.client.setText(str(exe))
         with patch.object(p,'start') as network,patch.object(gui,'control') as sysctl:

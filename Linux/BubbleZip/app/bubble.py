@@ -93,7 +93,11 @@ def desktop_session(command):
         stop_session_process('xdg-desktop-portal-hyprland', 0.6)
 
 
-def client_command():
+def client_command(desktop=False):
+    if desktop:
+        if PROFILE!='claude':raise ValueError('Claude Desktop profile required')
+        from installation import desktop_executable
+        return [str(desktop_executable()),'--lang='+LANGUAGE,'--ozone-platform='+('wayland' if os.environ.get('WAYLAND_DISPLAY') else 'x11'),'--user-data-dir='+str(STATE/'desktop-app')]
     if PROFILE in TERMINALS:
         terminal=next((x for x in ('foot','kitty','alacritty','xterm') if shutil.which(x) and (x!='foot' or os.environ.get('WAYLAND_DISPLAY'))),None)
         if terminal is None:
@@ -326,6 +330,54 @@ async def launch(mode, folder):
     with adapter(snapshot, credentials) as proxy:
         return await connected(mode,folder,proxy)
 
+def mask_other_profiles(args,state,secret):
+    # Mask entire unrelated profile directories, not only currently existing
+    # proxy files. A profile configured later must remain invisible to this
+    # namespace even when settings are atomically replaced on the host.
+    from settings import profile_paths
+    known={profile_paths(p)[0] for p in route_guard.PROFILES} | {
+        HOME/'.local/share/antigravity-bubble',HOME/'.local/share/bubblezip'}
+    known.update(d for d in (HOME/'.local/share').glob('bubblezip-*') if (d/'proxy').is_file())
+    # Only profile directories, never unrelated T3 app/configuration state.
+    for other in sorted(known-{state},key=str):
+        if other.is_symlink():raise ValueError('Недопустимая ссылка на профиль BubbleZip.')
+        other.mkdir(mode=0o700,parents=True,exist_ok=True)
+        args.extend(['--tmpfs',str(other),'--remount-ro',str(other)])
+    # The current profile is protected separately with a stable overlay.
+
+
+def mask_current_profile(args,state,folder,config):
+    """View only an immutable settings snapshot + explicitly required app data.
+
+    The proxy and any future raw profile files stay outside this mount. This is
+    not a general filesystem sandbox: user project access remains available.
+    """
+    if state.is_symlink():raise ValueError('Недопустимая ссылка на профиль BubbleZip.')
+    state.mkdir(mode=0o700,parents=True,exist_ok=True)
+    snapshot=folder/'settings-view.json'
+    from settings import write
+    view={k:config[k] for k in ('country','zone','language','doh','client','agent_cli','desktop_client') if k in config}
+    write(snapshot,json.dumps(view))
+    args.extend(['--tmpfs',str(state),'--ro-bind',str(snapshot),str(state/'settings.json')])
+    writable=('app','browser','config','cache','codex','data','desktop-config','desktop-cache','desktop-data','desktop-claude','desktop-app')
+    readable=('locales','cli')
+    for name in (*writable,*readable):
+        d=state/name
+        if d.is_symlink():raise ValueError('Недопустимая ссылка в данных профиля BubbleZip.')
+        d.mkdir(mode=0o700,parents=True,exist_ok=True)
+        args.extend(['--ro-bind' if name in readable else '--bind',str(d),str(d)])
+    # Republish only a selected executable under otherwise hidden profile data.
+    for key in ('client','agent_cli','desktop_client'):
+        value=config.get(key)
+        if not value:continue
+        selected=Path(value)
+        if selected.is_absolute() and selected.is_relative_to(state) and selected.is_file() and os.access(selected,os.X_OK):
+            rel=selected.relative_to(state)
+            if rel.parts[0] in ('proxy','settings.json'):raise ValueError('Недопустимый путь приложения.')
+            if rel.parts[0] not in writable+readable:args.extend(['--ro-bind',str(selected),str(selected)])
+    args.extend(['--remount-ro',str(state)])
+
+
 async def connected(mode,folder,proxy):
     token = secrets.token_hex(24)
     server = await asyncio.start_server(lambda r,w: relay(r,w,proxy,token), '127.0.0.1', 0)
@@ -340,11 +392,11 @@ async def connected(mode,folder,proxy):
     (etc / 'localtime').symlink_to('/usr/share/zoneinfo/'+ZONE)
     args = ['bwrap','--die-with-parent','--unshare-user','--unshare-net','--unshare-pid',
             '--cap-add','CAP_NET_ADMIN','--cap-add','CAP_NET_BIND_SERVICE','--bind','/','/','--proc','/proc','--dev-bind','/dev','/dev',
-            '--dev-bind','/dev/net/tun','/dev/net/tun','--tmpfs','/tmp','--tmpfs','/run',
+            '--dev-bind','/dev/net/tun','/dev/net/tun','--tmpfs','/tmp','--tmpfs','/var/tmp','--tmpfs','/run',
             *([] if mode in ('inspect','cli') else timezone_mount(etc)),
             '--ro-bind',str(path),'/run/bubble.sock','--ro-bind',str(ROOT/('resolv-proxy.conf' if PROXY_DNS else 'resolv.conf')),os.path.realpath('/etc/resolv.conf'),
             '--ro-bind',str(ROOT/'nsswitch.conf'),'/etc/nsswitch.conf',
-            '--ro-bind','/dev/null',str(SECRET),'--chdir',os.getcwd() if mode == 'cli' else str(HOME)]
+            '--chdir',os.getcwd() if mode == 'cli' else str(HOME)]
     env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy') and
            k not in ('DISPLAY','DBUS_SESSION_BUS_ADDRESS','SSH_AUTH_SOCK')}
     env.pop('NOTIFY_SOCKET', None)
@@ -352,10 +404,18 @@ async def connected(mode,folder,proxy):
     # Hide every feed, including ones saved after this standby was created.
     SUBSCRIPTIONS.mkdir(mode=0o700,parents=True,exist_ok=True)
     args.extend(['--tmpfs',str(SUBSCRIPTIONS)])
-    for other in [HOME/'.local/share/antigravity-bubble/proxy',
-                  HOME/'.local/share/bubblezip/proxy',*(HOME/'.local/share').glob('bubblezip-*/proxy')]:
-        if other!=SECRET and other.is_file():
-            args.extend(['--ro-bind','/dev/null',str(other)])
+    mask_other_profiles(args,STATE,SECRET)
+    mask_current_profile(args,STATE,folder,cfg)
+    claude_desktop=PROFILE=='claude' and mode=='app' and sys.argv[2:3]==['claude-desktop']
+    if claude_desktop:
+        runtime=Path(env.get('XDG_RUNTIME_DIR',''));display=env.get('WAYLAND_DISPLAY','')
+        if not runtime.is_absolute() or not display or Path(display).name!=display or not (runtime/display).is_socket():
+            raise ValueError('Для изолированного Claude Desktop требуется локальная Wayland-сессия.')
+        env.update(XDG_CONFIG_HOME=str(STATE/'desktop-config'),XDG_CACHE_HOME=str(STATE/'desktop-cache'),XDG_DATA_HOME=str(STATE/'desktop-data'),CLAUDE_CONFIG_DIR=str(STATE/'desktop-claude'))
+        for name in ('desktop-config','desktop-cache','desktop-data','desktop-claude','desktop-app'):
+            (STATE/name).mkdir(mode=0o700,exist_ok=True)
+        for key in ('ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'):
+            env.pop(key,None)
     if PROFILE=='chatgpt' and mode in ('app','standby','browser'):
         env.update(XDG_CONFIG_HOME=str(STATE/'config'),XDG_CACHE_HOME=str(STATE/'cache'),
                    CODEX_HOME=str(STATE/'codex'),XDG_DATA_HOME=str(STATE/'data'))
@@ -419,7 +479,7 @@ async def connected(mode,folder,proxy):
             pulse = runtime / 'pulse' / 'native'
             args.extend(['--ro-bind-try', str(pulse), str(pulse)])
         if mode == 'app':
-            command = client_command()
+            command = client_command(desktop=claude_desktop)
     args.extend(['--ro-bind',str(ROOT),str(ROOT)])
     args += [sys.executable,__file__,'inside',mode,*command]
     return await run_session(mode, args, env, listener, server, port, token)
@@ -501,5 +561,15 @@ if __name__ == '__main__':
     if sys.argv[1] == 'inside':
         inside()
     else:
+        desktop_guard=update_guard=None
+        if PROFILE=='claude' and sys.argv[1:3]==['app','claude-desktop']:
+            from installation import desktop_lock
+            from updater import lease
+            update_guard=lease();desktop_guard=desktop_lock() if update_guard else None
+            if not desktop_guard:sys.exit('BubbleZip: Claude Desktop launch blocked (update or profile busy)')
+            # Re-read while holding the profile lock: the config may have been
+            # atomically saved between module import and acquisition.
+            cfg=read();validate(cfg);PROXY_DNS=cfg.get('doh')==''
+            COUNTRY,ZONE,LANGUAGE=cfg['country'],cfg['zone'],cfg['language']
         with tempfile.TemporaryDirectory(dir=os.environ.get('XDG_RUNTIME_DIR','/tmp')) as folder:
             sys.exit(asyncio.run(launch(sys.argv[1],Path(folder))))

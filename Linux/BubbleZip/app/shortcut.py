@@ -72,7 +72,9 @@ def sync_profile(profile):
         return add_shortcut(profile,label+' Bubble Multi',ROOT/'herdr_host.py',['--host',profile],True)
     cfg=read(profile_paths(profile)[0])
     validate(cfg)
-    add_shortcut(profile,label+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch',profile],False)
+    add_shortcut(profile,('Claude Code CLI' if profile=='claude' else label)+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch',profile],False)
+    if profile=='claude':
+        add_shortcut('claude-desktop','Claude Desktop Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch-desktop','claude'],False)
 
 def sync(refresh=False):
     cfg=read(profile_paths('antigravity')[0])

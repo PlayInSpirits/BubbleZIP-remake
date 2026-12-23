@@ -2,18 +2,33 @@ import os,sys,subprocess
 os.environ['BUBBLE_PROFILE']=sys.argv[2]
 from settings import *
 from bubble import ensure,python,hidden,running
-from installation import executable
+from installation import executable,desktop_executable
 from sandbox import SB,box,verify
 
 def main():
     import route_guard
-    cfg=route_guard.save() if sys.argv[1]=="save" else read()
+    if sys.argv[1]=='save':
+        from PyQt6.QtCore import QLockFile
+        from agent_route import HOSTS,AGENTS
+        names={PROFILE,*HOSTS} if PROFILE in AGENTS.values() else {PROFILE}
+        save_locks=[]
+        for name in sorted(names):
+            state=profile_paths(name)[0]
+            state.mkdir(parents=True,exist_ok=True)
+            lock=QLockFile(str(state/'client.lock'))
+            lock.setStaleLockTime(0)
+            if not lock.tryLock(0):raise ValueError('Сначала закройте этот клиент и Herdr/ZCode Bubble.')
+            save_locks.append(lock)
+        cfg=route_guard.save()
+    else:cfg=read()
     route_guard.require(cfg)
     validate(cfg)
     mode=sys.argv[1]
     if mode in ('save','appearance'):
         from shortcut import sync
-        try:sync(PROFILE,cfg['country'])
+        try:
+            sync(PROFILE,cfg['country'])
+            if PROFILE=='claude':sync(PROFILE,cfg['country'],desktop=True)
         except OSError:raise ValueError('Профиль записан. Не удалось обновить ярлык в меню «Пуск».')
         note=''
         if PROFILE=='antigravity':
@@ -31,10 +46,11 @@ def main():
         raise ValueError({11:'Нет подтверждения WFP у процесса или потомка. Перезагрузите Windows.',14:'Нет подтверждения блокировки. Запуск отменён.',12:'Есть прямой выход в сеть!',13:'Страна выхода не совпадает.'}.get(result.returncode,'Проверка Sandboxie или ipinfo.io не пройдена.'))
     if mode=='check':
         return 'Выход '+cfg['country']+'. Прямые TCP-проверки IPv4 и IPv6 не прошли. Служба не отключалась.'
-    if mode!='launch':raise ValueError('Неизвестная команда')
+    if mode not in ('launch','launch-desktop') or (mode=='launch-desktop' and PROFILE!='claude'):raise ValueError('Неизвестная команда')
     if running(PROFILE):raise ValueError('Клиент уже работает.')
-    client=executable()
+    client=desktop_executable() if mode=='launch-desktop' else executable()
     cmd=[str(ROOT/'runtime/pythonw.exe'),'-B',str(ROOT/'monitor.py'),PROFILE,str(client)]
+    if mode=='launch-desktop':cmd.append('desktop')
     subprocess.Popen(cmd,creationflags=hidden,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     import time
     for _ in range(50):

@@ -57,7 +57,8 @@ for i,profile in enumerate(gui.CLIENTS):
     a.processEvents()
     assert w.picker.combo.count()==3 and w.picker.combo.currentIndex()==i%3
     assert w.picker.line()==items[i%3][1] and w.proxy.text()==subscription and not w.dirty()
-    assert 'Мои приложения' in w.client.text()
+    assert 'Мои приложения' in (w.agentcli.text() if profile=='claude' else w.client.text())
+    if profile=='claude':assert not w.client.text()
     if profile in ('antigravity','chatgpt'):assert 'необычная папка' in w.agentcli.text()
     w.picker.combo.setCurrentIndex((i+1)%3)
     assert w.dirty()

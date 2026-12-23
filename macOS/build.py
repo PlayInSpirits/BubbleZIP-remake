@@ -12,16 +12,24 @@ def module(name,changes):
     compile(text,name,'exec')
     z.writestr(name,text)
 
+reuse=None
+if len(sys.argv)>1 and sys.argv[1]=='--reuse-from-installer':
+    if len(sys.argv)!=3:raise SystemExit('Usage: build.py --reuse-from-installer PREVIOUS.command')
+    previous=Path(sys.argv[2]).read_bytes()
+    if hashlib.sha256(previous).hexdigest()!='834c9934339451bc31969897c6bc7ac50c769a376857565440fb5799d38540c0':
+        raise RuntimeError('Previous installer does not match the supplied v1.6 archive.')
+    reuse=zipfile.ZipFile(io.BytesIO(base64.b64decode(previous.split(b'\n__BUBBLE_FILES__\n',1)[1])))
+    if reuse.testzip():raise RuntimeError('Previous payload CRC failed.')
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-    for name in ['agent_route.py','route_guard.py','icon.svg','check.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
+    for name in ['agent_route.py','route_guard.py','icon.svg','check.svg','chevron-down.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
         z.write(common/name,name)
     for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py']:
         compile((src/name).read_text(),name,'exec')
         z.write(src/name,name)
     z.write(src.parent/'Linux/BubbleZip/app/subscriptions.py','subscriptions.py')
     z.write(src.parent/'Linux/BubbleZip/app/discovery.py','discovery.py')
-    module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("if '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable():panel.present()",'panel.present()'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac')])
+    module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac')])
     module('settings.py',[("Path(os.environ.get('PROGRAMDATA',HOME))","HOME/'Library/Application Support'")])
     module('connection.py',[("with_name('xray.exe')","with_name('xray')")])
     module('bubble.py',[('allow_reuse_address=False','allow_reuse_address=True'),("python=ROOT/'runtime/python.exe'","python=Path(sys.executable)"),("    from job import contain\n    job=contain()","    import signal\n    signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))")])
@@ -36,8 +44,9 @@ if __name__=='__main__':
     updater=updater[:updater.index('def busy()')]+"""def busy():
     names={'antigravity','claude','chatgpt','claude-code','herdr','herdr-app','zcode','herdr-core','zcode-cli'}
     for cfg in (BASE/'profiles').glob('*/settings.json'):
-        client=json.loads(cfg.read_text()).get('client')
-        if client:names.add(Path(client).stem.lower())
+        data=json.loads(cfg.read_text())
+        for key in ('client','desktop_client'):
+            if data.get(key):names.add(Path(data[key]).stem.lower())
     listing=subprocess.check_output(['/bin/ps','-ax','-o','comm='],text=True,timeout=10)
     return not listing.strip() or any(Path(x.strip()).name.lower() in names for x in listing.splitlines())
 
@@ -53,6 +62,13 @@ if __name__=='__main__':
     compile(updater,'updater.py','exec')
     z.writestr('updater.py',updater)
     for arch,expected in [('64','488963e676e06f5e48547f9dd38116aaca8de4234959b4272ae8f284e658dfd0'),('arm64-v8a','233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26')]:
+        if reuse is not None:
+            data=reuse.read('xray-'+arch)
+            known={'64':'e0421c5877c4819f672b5bc56e553502a4e14efcc17ec88691240a5d7f52cc31',
+                   'arm64-v8a':'1b2d5ebe3a4c332203db24b81a052c6d6688a7f80705090f031b7416013ee1b2'}
+            if hashlib.sha256(data).hexdigest()!=known[arch]:raise RuntimeError('Local Xray checksum mismatch')
+            z.writestr('xray-'+arch,data)
+            continue
         if len(sys.argv)>1:data=(Path(sys.argv[1])/f'mac-{arch}.zip').read_bytes()
         else:
             url=f'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-{arch}.zip'

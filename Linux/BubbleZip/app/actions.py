@@ -7,7 +7,7 @@ from route_guard import Blocked, identity, record
 
 def result(msg,code=0):
     print(msg)
-    if code and sys.argv[1]=='launch' and shutil.which('notify-send'):
+    if code and sys.argv[1] in ('launch','launch-desktop') and shutil.which('notify-send'):
         subprocess.run(['notify-send','BubbleZip',msg])
     sys.exit(code)
 
@@ -20,6 +20,12 @@ def checked_save():
     data=json.load(sys.stdin)
     cfg=data['config']
     validate(cfg)
+    if PROFILE=='claude':
+        from installation import valid_claude_desktop,valid_binary
+        if cfg.get('desktop_client') and not valid_claude_desktop(cfg['desktop_client'],cfg.get('client')):
+            raise ValueError('Укажите отдельный исполняемый файл Claude Desktop.')
+        if cfg.get('client') and (not Path(cfg['client']).is_absolute() or not valid_binary('claude',Path(cfg['client']))):
+            raise ValueError('Укажите исполняемый файл Claude Code CLI.')
     line=proxy_line(data['line'])
     test=subprocess.run([sys.executable,'-B',str(ROOT/'bubble.py'),'inspect'],
                         input=json.dumps({'line':line,'doh':cfg.get('doh','https://9.9.9.9/dns-query')}),
@@ -84,6 +90,18 @@ def main():
             result('Настройки записаны. Служба не запустилась. Проверьте Wayland, TUN и bubblewrap.',1)
         result('Страна выхода '+cfg['country']+' подтверждена. '+(report if PROFILE=='antigravity'
                else 'Настройки сохранены. Можно проверить Kill Switch.'))
+    if mode=='launch-desktop':
+        if PROFILE!='claude':result('Этот запуск доступен только для Claude Desktop.',1)
+        runtime=Path(os.environ.get('XDG_RUNTIME_DIR',''));display=os.environ.get('WAYLAND_DISPLAY','')
+        if not runtime.is_absolute() or not display or Path(display).name!=display or not (runtime/display).is_socket():
+            result('Для Claude Desktop через Bubble нужна локальная Wayland-сессия.',1)
+        from installation import desktop_executable
+        try:desktop_executable()
+        except OSError:result('Claude Desktop не найден. Проверьте путь.',1)
+        unit='bubblezip-claude-desktop.service'
+        if subprocess.run(['systemctl','--user','start',unit],capture_output=True,timeout=25).returncode:
+            result('Не удалось запустить изолированный Claude Desktop.',1)
+        result('Запуск Claude Desktop запрошен. Bubble проверит страну выхода.')
     if mode=='launch':
         from installation import executable,valid_binary
         try:binary=executable()
@@ -105,6 +123,12 @@ if __name__=='__main__':
     import updater
     guard=updater.lease()
     if not guard:result('Идёт обновление BubbleZip.',1)
+    desktop_guard=None
+    if PROFILE=='claude' and sys.argv[1]=='save':
+        from installation import desktop_lock
+        try:desktop_guard=desktop_lock()
+        except OSError:result('Не удалось заблокировать профиль Claude.',1)
+        if not desktop_guard:result('Закройте Claude Desktop перед изменением настроек.',1)
     try:main()
     except Blocked as e:result(str(e),1)
     except (ValueError,TypeError,KeyError):result('Не удалось проверить настройки. Проверьте ссылку и подключение.',1)

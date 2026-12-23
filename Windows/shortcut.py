@@ -5,7 +5,7 @@ import os,subprocess,tempfile,uuid
 from contextlib import contextmanager
 from pathlib import Path
 from settings import ROOT
-from installation import executable
+from installation import executable,desktop_executable
 
 NAMES={'antigravity':'Antigravity','claude':'Claude Code','chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI'}
 P=c.c_void_p
@@ -53,15 +53,16 @@ def inspect(path):
         call(obj,16,[S,c.c_int,P],buf,len(buf),c.byref(index))
         return args,desc,buf.value
 
-def sync(profile,country):
+def sync(profile,country,*,desktop=False):
+    if desktop and profile!='claude':raise ValueError('desktop profile')
     folder=programs()
     folder.mkdir(parents=True,exist_ok=True)
-    name=NAMES[profile]+' Bubble'
+    name=('Claude Desktop' if desktop else NAMES[profile])+' Bubble'
     dest=folder/f'{name} ({country}).lnk'
     target=ROOT/'runtime/pythonw.exe'
-    args=subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),'launch',profile,'--shortcut'])
-    marker='BubbleZip / '+profile
-    try:icon=executable(profile)
+    args=subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),'launch-desktop' if desktop else 'launch',profile,'--shortcut'])
+    marker='BubbleZip / '+profile+(' desktop' if desktop else '')
+    try:icon=desktop_executable() if desktop else executable(profile)
     except FileNotFoundError:icon=target
     with tempfile.TemporaryDirectory() as tmp:
         temp=Path(tmp)/'new.lnk'

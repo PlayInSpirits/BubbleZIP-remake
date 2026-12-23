@@ -1,5 +1,5 @@
 from settings import *
-import shutil
+import shutil,struct
 
 def executable(profile=None, *, discover=False):
     name=profile or PROFILE
@@ -17,3 +17,36 @@ def executable(profile=None, *, discover=False):
     for p in paths:
         if p and (Path(p).suffix.lower()=='.exe' or (name=='zcodecli' and Path(p).suffix.lower()=='.cjs')) and Path(p).is_file():return Path(p).absolute()
     raise FileNotFoundError('Укажите путь к EXE настольного клиента.')
+
+def valid_desktop(path, cli=None):
+    try:
+        p=Path(path)
+        if not (p.is_absolute() and p.is_file() and p.suffix.lower()=='.exe'):
+            return False
+        for other in (cli,shutil.which('claude.exe')):
+            if other and Path(other).is_file() and p.samefile(other):return False
+        # GUI PE subsystem, not the legacy console CLI or a packaged app alias.
+        if p.parent.name.lower() in ('agent-bin','claude-code') or 'windowsapps' in str(p).lower():return False
+        with p.open('rb') as f:
+            if f.read(2)!=b'MZ':return False
+            f.seek(0x3c);offset=struct.unpack('<I',f.read(4))[0]
+            if offset>16*1024*1024:return False
+            f.seek(offset)
+            if f.read(4)!=b'PE\x00\x00':return False
+            f.seek(offset+24+68)
+            return struct.unpack('<H',f.read(2))[0]==2
+    except (OSError,struct.error):return False
+
+def desktop_executable(*,discover=False):
+    cfg=read(profile_paths('claude')[0])
+    saved=None if discover else cfg.get('desktop_client')
+    local=Path(os.environ.get('LOCALAPPDATA',HOME))
+    pf=Path(os.environ.get('ProgramFiles',r'C:\Program Files'))
+    paths=[saved] if saved else [
+        local/'AnthropicClaude'/'Claude.exe',local/'Programs'/'Claude'/'Claude.exe',
+        local/'Programs'/'Claude Desktop'/'Claude.exe',local/'Claude'/'Claude.exe',
+        pf/'Claude'/'Claude.exe',pf/'Claude Desktop'/'Claude.exe',
+        shutil.which('claude-desktop.exe')]
+    for path in paths:
+        if path and valid_desktop(path,cfg.get('client')):return Path(path)
+    raise FileNotFoundError('Укажите отдельный EXE Claude Desktop (MSIX не проверен).')

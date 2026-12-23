@@ -22,4 +22,13 @@ for disks in [False,True,False]:
     try:s.verify(profile)
     except ValueError:pass
     else:raise AssertionError('missing block accepted')
+# A changed credential deny or overly broad drive allow-list must fail closed.
+s.configure()
+b=s.box('claude')
+for key,bad in [('ClosedFilePath',[]),('UseRuleSpecificity',['n']),('OpenFilePath',['C:\\unsafe'])]:
+    old=values.get((b,key),[]);values[b,key]=bad
+    try:s.verify('claude')
+    except ValueError:pass
+    else:raise AssertionError(key+' accepted')
+    values[b,key]=old
 print('rules OK')

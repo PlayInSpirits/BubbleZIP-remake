@@ -14,8 +14,17 @@ def ini(*args):
     data=r.stdout
     return [s.strip() for s in data.decode('utf-16-le' if b'\0' in data else 'utf8','replace').lstrip('\ufeff').splitlines() if s.strip()]
 def verify(name):
-    if ini('query','GlobalSettings','NetworkEnableWFP')!=['y'] or sorted(ini('query',box(name),'NetworkAccess'))!=sorted(rules(name)):
-        raise ValueError('Проверьте правила Sandboxie и WFP. Запуск заблокирован.')
+    section=box(name)
+    if (ini('query','GlobalSettings','NetworkEnableWFP')!=['y'] or
+            sorted(ini('query',section,'NetworkAccess'))!=sorted(rules(name)) or
+            ini('query',section,'Enabled')!=['y'] or
+            ini('query',section,'UseRuleSpecificity')!=['y'] or
+            [x.rstrip(chr(92)+'/').casefold() for x in ini('query',section,'ClosedFilePath')]
+                !=[str(DATA).rstrip(chr(92)+'/').casefold()]):
+        raise ValueError('Проверьте правила Sandboxie, WFP и защиту файлов профилей. Запуск заблокирован.')
+    drives=ini('query',section,'OpenFilePath')
+    if drives and not set(d.casefold() for d in drives)<=set(d.casefold() for d in local_drives()):
+        raise ValueError('Обнаружено неожиданное разрешение доступа к файлам. Запуск заблокирован.')
 def local_drives():
     import ctypes,string
     drives=ctypes.windll.kernel32.GetLogicalDrives()

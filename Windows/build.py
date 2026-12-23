@@ -26,7 +26,7 @@ subprocess.run([linker,'/entry:start','/subsystem:console','/nodefaultlib','/out
 (app/'agent-bin').mkdir()
 for cmd in ('agy','codex','claude'):
     shutil.copyfile(agent,app/'agent-bin'/(cmd+'.exe'))
-for name in 'agent_route.py route_guard.py updater.py actions.py shortcut.py bubble.py checkfiles.py connection.py guard.py guest.py gui.py installation.py job.py localize.py monitor.py probe.py sandbox.py service.py settings.py setup.py check.svg icon.svg LICENSE-Xray LICENSE-antigravity-ru ru-2.36.0.zip xray.exe README.txt Remove-Service.cmd'.split():
+for name in 'agent_route.py route_guard.py updater.py actions.py shortcut.py bubble.py checkfiles.py connection.py guard.py guest.py gui.py installation.py job.py localize.py monitor.py probe.py sandbox.py service.py settings.py setup.py check.svg chevron-down.svg icon.svg LICENSE-Xray LICENSE-antigravity-ru ru-2.36.0.zip xray.exe README.txt Remove-Service.cmd'.split():
     shutil.copyfile(name,app/name)
 shutil.copyfile('../Linux/BubbleZip/app/subscriptions.py',app/'subscriptions.py')
 shutil.copyfile('../Linux/BubbleZip/app/discovery.py',app/'discovery.py')

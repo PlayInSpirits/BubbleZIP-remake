@@ -185,7 +185,7 @@ class Tests(unittest.TestCase):
         def statpath(p,*a,**kw):
             return types.SimpleNamespace(st_mode=stat.S_IFSOCK,st_uid=os.getuid()) if p==ep else original(p,*a,**kw)
         def empty_state(p):return (self.root/'missing'/p,'unit')
-        with patch.object(Path,'stat',statpath),patch.object(routes,'HOME',self.root),patch.object(routes,'profile_paths',empty_state),patch('settings.profile_paths',empty_state):
+        with patch.object(Path,'stat',statpath),patch.object(routes,'HOME',self.root),patch.object(routes,'profile_paths',empty_state),patch('settings.profile_paths',empty_state),patch('settings.SUBSCRIPTIONS',self.root/'subscriptions'),patch('route_guard.DIRECTORY',self.root/'route-state'),patch.object(Path,'home',return_value=self.root):
             args=t3.plan(self.root/'the.AppImage',folder,state,env,routes.prepare)
         self.assertIn('--unshare-net',args);self.assertNotIn('--share-net',args);self.assertNotIn('CAP_NET_ADMIN',args)
         self.assertNotIn('/run/bubble.sock',args);self.assertNotIn('--no-sandbox',args)
@@ -193,6 +193,19 @@ class Tests(unittest.TestCase):
         self.assertEqual([x for x in args if x.startswith(t3.TARGET)], [t3.TARGET+n for n in routes.NAMES])
         self.assertEqual(env['PATH'].split(':')[0],t3.TARGET.rstrip('/'))
         self.assertNotIn('parent',(folder/'routes/commands.json').read_text())
+        for key in ('antigravity','claude','chatgpt'):
+            path=str(self.root/'missing'/key)
+            self.assertIn(['--tmpfs',path],[args[i:i+2] for i in range(len(args))])
+            self.assertIn(['--remount-ro',path],[args[i:i+2] for i in range(len(args))])
+        self.assertTrue((self.root/'subscriptions').is_dir());self.assertTrue((self.root/'route-state').is_dir())
+    def test_masked_profile_cli_is_rebound_without_credentials(self):
+        root=self.root/'profile';root.mkdir();cli=root/'chosen-claude';cli.write_text('#!/bin/sh\nexit 0\n');cli.chmod(0o700)
+        folder=self.root/'launch';folder.mkdir();args=['--tmpfs',str(root)];env={'PATH':'/no-executables'}
+        with patch.object(routes,'HOME',self.root),patch.object(routes,'profile_paths',side_effect=lambda name:(root if name=='claude' else self.root/name,'unit')),patch.object(routes,'read',side_effect=lambda state:{'client':str(cli)} if state==root else {}):
+            routes.prepare(folder,args,env,pin_all=True,masked_dirs={root})
+        cfg=json.loads((folder/'routes/commands.json').read_text());self.assertEqual(cfg['commands']['claude'],str(cli));self.assertIn(str(cli),cfg['original']);self.assertNotIn(str(root/'proxy'),args)
+        self.assertIn(['/run/bubble-original/'+str(cfg['original'].index(str(cli)))],[args[i:i+1] for i in range(len(args))])
+
     def test_real_argument_and_stdio_contract(self):
         # Exercise the shipped agent.py entry (loads its config, selects its fixed socket,
         # builds the nested command and invokes execve). Replace the external kernel/TUN

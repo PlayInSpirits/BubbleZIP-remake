@@ -1,4 +1,4 @@
-import os, re, shutil
+import os, re, shutil, fcntl
 from pathlib import Path
 from settings import PROFILE,HOME,CLIENTS,NATIVE,read,profile_paths
 
@@ -25,9 +25,9 @@ def executable(profile=None, *, discover=False):
         raise FileNotFoundError('Установите ChatGPT')
     if (profile or PROFILE)=='claude':
         for name in [HOME/'.local/bin/claude',Path('/usr/bin/claude'),shutil.which('claude')]:
-            if name and Path(name).is_file() and os.access(name,os.X_OK):
+            if name and valid_binary('claude',Path(name)):
                 return Path(name)
-        raise FileNotFoundError('Установите Claude Code')
+        raise FileNotFoundError('Установите Claude Code CLI')
     def version(path):
         return tuple(map(int,re.findall(r'\d+',path.parent.parent.name)))
     paths=sorted((HOME/'.local/opt').glob('antigravity-app-*/Antigravity-x64/antigravity'),key=version,reverse=True)
@@ -44,8 +44,47 @@ def executable(profile=None, *, discover=False):
     raise FileNotFoundError('Распакуйте Antigravity в ~/Applications')
 
 
+def valid_claude_desktop(path, cli=None):
+    p=Path(path)
+    if not p.is_absolute() or not p.is_file() or not os.access(p,os.X_OK):return False
+    try:
+        if cli and Path(cli).is_file() and p.samefile(cli):return False
+        # Accept the official launcher and actual Electron/AppImage paths; never
+        # silently reinterpret the old CLI path as a graphical client.
+        name=p.name.casefold()
+        return (name in ('claude-desktop','claude-desktop.exe') or
+                (name.startswith('claude') and name.endswith('.appimage')) or
+                (name=='claude' and (p.resolve().parent/'resources/app.asar').is_file()))
+    except OSError:return False
+
+
+def desktop_executable(*, discover=False):
+    cfg=read(profile_paths('claude')[0]); cli=cfg.get('client')
+    custom=cfg.get('desktop_client')
+    if custom and not discover:
+        if valid_claude_desktop(custom,cli):return Path(custom)
+        raise FileNotFoundError('Проверьте путь к Claude Desktop')
+    from discovery import discover as find
+    candidates=[shutil.which('claude-desktop'),Path('/usr/bin/claude-desktop'),
+                *find('claude',False)]
+    for p in candidates:
+        if p and valid_claude_desktop(p,cli):return Path(p)
+    raise FileNotFoundError('Установите Claude Desktop или укажите его путь')
+
+
+def desktop_lock():
+    # Hold the same lock for the entire Desktop session and for a profile save.
+    # It prevents replacing a live Desktop session's route configuration.
+    state=profile_paths('claude')[0];state.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(state/'desktop-session.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    lock=os.fdopen(fd,'r+b')
+    try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:lock.close();return None
+    return lock
+
+
 def valid_binary(profile,path):
-    return path.is_file() and os.access(path,os.X_OK)
+    return path.is_file() and os.access(path,os.X_OK) and not (profile=='claude' and valid_claude_desktop(path))
 
 def launch_args(name,binary):
     args=[str(binary)]

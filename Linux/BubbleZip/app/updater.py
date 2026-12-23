@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.6'
+VERSION='v1.7'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'
@@ -54,8 +54,9 @@ def busy():
     for d in ('bubblezip','bubblezip-chatgpt','bubblezip-herdr','bubblezip-herdrcli','bubblezip-claude','antigravity-bubble'):
         path=BASE.parent/d/'settings.json'
         if path.exists():
-            client=json.loads(path.read_text()).get('client')
-            if client:names.add(Path(client).name.lower())
+            cfg=json.loads(path.read_text())
+            for client in (cfg.get('client'),cfg.get('desktop_client')):
+                if client:names.add(Path(client).name.lower())
     for p in Path('/proc').glob('[0-9]*'):
         try:
             if p.stat().st_uid!=os.getuid():continue

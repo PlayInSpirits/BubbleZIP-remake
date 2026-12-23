@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.6'
+VERSION='v1.7'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'
@@ -45,8 +45,9 @@ def busy():
     for d in (['profiles/'+p for p in ('antigravity','claude','chatgpt','zcode','herdr','herdrcli','zcodecli')] if WIN else []):
         path=BASE/d/'settings.json'
         if path.exists():
-            client=json.loads(path.read_text()).get('client')
-            if client:names.add(Path(client).stem.lower())
+            cfg=json.loads(path.read_text())
+            for k in ('client','desktop_client'):
+                if cfg.get(k):names.add(Path(cfg[k]).stem.lower())
     if WIN:
         listing=subprocess.check_output(['tasklist.exe','/NH','/FO','CSV'],timeout=15,creationflags=HIDDEN)
         rows=[r[0] for r in csv.reader(listing.decode('mbcs',errors='replace').splitlines()) if len(r)>=5]
@@ -167,7 +168,8 @@ def start(panel,app):
     label=QLabel()
     label.setWordWrap(True)
     label.hide()
-    panel.layout().addWidget(label)
+    panel.content_layout.addWidget(label)
+    label.setObjectName('muted')
     def tick():
         if updating():
             app.quit()

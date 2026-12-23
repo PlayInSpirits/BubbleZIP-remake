@@ -14,5 +14,10 @@ with tempfile.TemporaryDirectory() as d:
         b=s.sync(profile,'DE')
         assert b.exists() and not a.exists()
         assert s.sync(profile,'DE')==b
-    assert len(list(s.programs().glob('*.lnk')))==3
-    print('3 profiles, icons, create, restore, rename, no duplicates OK')
+    s.desktop_executable=lambda:s.ROOT/'runtime/pythonw.exe'
+    a=s.sync('claude','SG',desktop=True)
+    assert 'launch-desktop claude --shortcut' in s.inspect(a)[0]
+    b=s.sync('claude','DE',desktop=True)
+    assert b.exists() and not a.exists()
+    assert len(list(s.programs().glob('*.lnk')))==len(s.NAMES)+1
+    print('7 profiles plus Claude Desktop, icons, create, restore, rename, no duplicates OK')

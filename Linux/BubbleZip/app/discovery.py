@@ -6,10 +6,10 @@ import shlex
 import sys
 
 NAMES = {'zcode': ('zcode',), 'zcodecli': ('zcode-cli','zcode-windows-x64'),
-         'chatgpt': ('chatgpt', 'chat gpt'), 'claude': ('claude','claude-code'),
+         'chatgpt': ('chatgpt', 'chat gpt'), 'claude': ('claude-desktop','claude'),
          'antigravity': ('antigravity',), 'herdr': ('herdr-app','herdr app'),
          'herdrcli': ('herdr',), 't3': ('t3-code','t3code','t3 code','t3')}
-CLI = {'chatgpt':'codex','antigravity':'agy'}
+CLI = {'chatgpt':'codex','antigravity':'agy','claude':'claude'}
 
 
 def discover(profile, cli=False, extra=()):
@@ -32,6 +32,12 @@ def discover(profile, cli=False, extra=()):
                     return
             elif not os.access(p, os.X_OK):
                 return
+            if profile=='claude' and sys.platform.startswith('linux'):
+                from installation import valid_claude_desktop
+                if valid_claude_desktop(p)==cli:return
+            elif profile=='claude':
+                from installation import valid_desktop
+                if valid_desktop(p)==cli:return
             if profile == 't3':
                 from t3_host import desktop
                 desktop(p)
@@ -53,7 +59,7 @@ def discover(profile, cli=False, extra=()):
             roots.append(Path('/Applications'))
         bins.update([home/'.local/share/antigravity-bubble/cli',Path('/usr/lib/openai-codex/bin'),
                      Path('/usr/lib/claude-code'),Path('/usr/lib/chatgpt')])
-        if profile == 'claude':
+        if profile == 'claude' and cli:
             for version in (home/'.local/share/claude/versions').glob('[0-9]*'):
                 add(version)
         if profile == 'chatgpt' and not cli:
@@ -105,7 +111,7 @@ def discover(profile, cli=False, extra=()):
         if folder in roots or folder.parent in roots:
             for file in entries(folder):
                 title = file.name.casefold()
-                if not cli and profile not in ('claude','herdrcli','zcodecli') and title.startswith(names) and title.endswith('.appimage'):
+                if not cli and profile not in ('herdrcli','zcodecli') and title.startswith(names) and title.endswith('.appimage'):
                     add(file)
                 if title in names or (win and file.stem.casefold() in names):
                     add(file)
@@ -115,18 +121,24 @@ def discover(profile, cli=False, extra=()):
 def choose(field, paths):
     from PyQt6.QtWidgets import QMenu, QWidgetAction, QLineEdit
     from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QFontMetrics
     menu = QMenu(field)
     menu.setStyleSheet('QMenu {background:#182335;color:#eef3ff;padding:5px;} QMenu::item {padding:8px;} QMenu::item:selected {background:#28655e;}')
     search = QLineEdit(menu)
     search.setPlaceholderText('Фильтр по названию или пути')
-    search.setMinimumWidth(min(540,field.screen().availableGeometry().width()-60))
+    available=field.screen().availableGeometry().width()
+    menu_width=max(160,min(720,available-32))
+    search.setMinimumWidth(max(100,min(540,menu_width-24)))
+    menu.setMaximumWidth(menu_width)
+    metrics=QFontMetrics(menu.font())
     box = QWidgetAction(menu)
     box.setDefaultWidget(search)
     menu.addAction(box)
     actions = {}
     for path in paths:
         caption = Path(path).name+'   —   '+path
-        action = menu.addAction(caption.replace('&','&&'))
+        visible=metrics.elidedText(caption,Qt.TextElideMode.ElideMiddle,menu_width-40)
+        action = menu.addAction(visible.replace('&','&&'))
         action.setToolTip(path)
         actions[action] = path
     menu.setToolTipsVisible(True)

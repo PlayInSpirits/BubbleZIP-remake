@@ -53,6 +53,7 @@ if [[ -f "$units/antigravity-bubble.service" ]]; then
   native=1
   base="$HOME/.local/opt/bubblezip-panel"
 fi
+if systemctl --user is-active --quiet bubblezip-claude-desktop.service; then fail "Сначала закройте Claude Desktop через BubbleZip."; fi
 for service in bubblezip.service bubblezip-claude.service bubblezip-chatgpt.service bubblezip-herdr.service bubblezip-herdrcli.service antigravity-bubble.service; do
   if [[ -n $(systemctl --user show "$service" -p StatusText --value 2>/dev/null) ]]; then
     fail "Сначала закройте запущенные через BubbleZip приложения."
@@ -105,6 +106,22 @@ UMask=0077
 WantedBy=graphical-session.target
 UNIT
 done
+cat > "$units/bubblezip-claude-desktop.service" <<UNIT
+[Unit]
+Description=BubbleZip Claude Desktop isolated session
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+ConditionPathExists=%h/.local/share/bubblezip-claude/proxy
+
+[Service]
+Type=exec
+Environment=BUBBLE_PROFILE=claude
+ExecStart=/usr/bin/python3 -E -s -B "$base/bubble.py" app claude-desktop
+Restart=no
+TimeoutStopSec=5
+KillMode=control-group
+UMask=0077
+UNIT
 desktop() {
   cat > "$1" <<DESKTOP
 [Desktop Entry]
