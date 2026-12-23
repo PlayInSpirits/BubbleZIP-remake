@@ -32,7 +32,7 @@ def main():
     if ROOT==base:raise RuntimeError('Run from a separate extracted folder.')
     print('BubbleZip: one user / PC. Close the panel and all Bubble clients.')
     print('Installs an automatic LocalService service, enables Sandboxie WFP globally')
-    print('and sets rules for BubbleZipAntigravity, BubbleZipClaude and BubbleZipChatgpt.')
+    print('and sets rules for BubbleZipAntigravity, BubbleZipClaude, BubbleZipChatgpt, BubbleZipZcode, BubbleZipHerdr and CLI boxes.')
     print('The current Windows user will manage profiles. Existing profiles are kept.')
     if '--wizard' not in sys.argv and input('Type YES to continue: ').strip()!='YES':return
     if (DATA/'panel.lock').exists():
@@ -55,7 +55,8 @@ def main():
         run('icacls.exe',folder,'/inheritance:r','/grant:r','*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F',
             '*S-1-5-19:(OI)(CI)RX','*'+sid+':(OI)(CI)M')
     py=base/'runtime/python.exe'
-    if '--update' not in sys.argv:run(py,'-B',base/'sandbox.py',*(['--disks'] if '--disks' in sys.argv else []))
+    if '--update' in sys.argv:run(py,'-B',base/'sandbox.py','--new-only')
+    else:run(py,'-B',base/'sandbox.py',*(['--disks'] if '--disks' in sys.argv else []))
     image=f'"{py}" -B "{base / "service.py"}"'
     cmd='config' if query().returncode==0 else 'create'
     run(sc,cmd,NAME,'binPath=',image,'start=','auto','obj=',r'NT AUTHORITY\LocalService','DisplayName=','Bubble - Profile Network Service')

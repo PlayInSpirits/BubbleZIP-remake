@@ -2,7 +2,7 @@
 import base64, json, os, re, secrets, socket, subprocess, sys, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, parse_qs, unquote, quote
 from ipaddress import ip_address
 
 CORE=Path(__file__).with_name('xray.exe')
@@ -108,32 +108,41 @@ def adapter(secret,credentials):
 
 def servers(data):
     if len(data)>2097152:raise ValueError
-    if b'vless://' not in data:
-        raw=b''.join(data.split())
+    schemes=('vless://','socks5://','http://','https://')
+    if b'://' not in data:
+        raw=b''.join(data.removeprefix(b'\xef\xbb\xbf').split())
         data=base64.urlsafe_b64decode(raw+b'='*(-len(raw)%4))
     items=[]
     for line in data.decode('utf-8-sig').splitlines():
         line=line.strip()
-        if not line.startswith('vless://') or not line.isprintable():continue
+        if not line.startswith(schemes):continue
         try:
-            outbound(line)
             u=urlsplit(line)
-            label=unquote(u.fragment) or u.hostname
-            items.append([str(len(items)+1)+' · '+''.join(c for c in label if c.isprintable())[:90],line])
+            label=''.join(c for c in unquote(u.fragment) if c.isprintable()).strip()
+            if u.scheme!='vless':
+                line=line.partition('#')[0]
+            elif u.fragment and not u.fragment.isascii():
+                # Keep the visible name in Unicode, even on legacy Windows code pages.
+                line=line.partition('#')[0]+'#'+quote(u.fragment,safe='%')
+            if not line.isprintable():continue
+            outbound(line)
+            label=label or u.hostname+(':'+str(u.port) if u.port else '')
+            items.append([str(len(items)+1)+' · '+label[:120],line])
         except ValueError:continue
     return items
 
 if __name__=='__main__':
-    import urllib.request,ssl
+    import urllib.request,gzip
     class SecureRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,req,fp,code,msg,headers,newurl):
             if urlsplit(newurl).scheme!='https':raise ValueError
             return super().redirect_request(req,fp,code,msg,headers,newurl)
     try:
-        url=sys.stdin.readline().strip()
+        url=sys.stdin.buffer.readline().decode('utf-8').strip()
         if urlsplit(url).scheme!='https':raise ValueError
         opener=urllib.request.build_opener(SecureRedirect())
         opener.addheaders=[('User-Agent','v2rayN/7 BubbleZip')]
         with opener.open(url,timeout=12) as res:
-            print(json.dumps(servers(res.read(2097153))))
+            body=gzip.GzipFile(fileobj=res) if res.headers.get('Content-Encoding','').lower()=='gzip' else res
+            print(json.dumps(servers(body.read(2097153))))
     except Exception:sys.exit(1)

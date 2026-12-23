@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit, parse_qsl
 
 from settings import write
 
-PROFILES = ('antigravity', 'claude', 'chatgpt')
+PROFILES = ('antigravity', 'claude', 'chatgpt', 'zcode', 'herdr', 'zcodecli', 'herdrcli')
 DIRECTORY = Path.home() / '.local/state/bubblezip-routes'
 HISTORY = DIRECTORY / 'countries.json'
 

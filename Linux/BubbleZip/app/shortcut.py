@@ -4,7 +4,7 @@ import tempfile, os
 
 def sync_profile(profile):
     if profile=='antigravity':return sync(refresh=True)
-    label={'chatgpt':'ChatGPT','claude':'Claude Code'}[profile]
+    label={'chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI','claude':'Claude Code'}[profile]
     cfg=read(profile_paths(profile)[0])
     validate(cfg)
     apps=HOME/'.local/share/applications'
@@ -50,7 +50,7 @@ Terminal=false
 
 if __name__=='__main__':
     sync()
-    for profile in ('claude','chatgpt'):
+    for profile in ('claude','chatgpt','zcode','herdr','herdrcli','zcodecli'):
         if (profile_paths(profile)[0]/'proxy').is_file():sync_profile(profile)
     for name in ('bubblezip-client','bubblezip-setup'):
         path=HOME/'.local/share/applications'/(name+'.desktop')

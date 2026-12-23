@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import asyncio, shutil
 from warnings_log import warn
-from installation import executable
+from installation import executable,launch_args
 import fcntl
 import ipaddress
 import json
@@ -19,7 +19,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
-from settings import STATE, PROFILE
+from settings import STATE, PROFILE, TERMINALS, SUBSCRIPTIONS
 from connection import adapter, dns_args
 SECRET = STATE / 'proxy'
 from settings import read, validate
@@ -160,6 +160,20 @@ def desktop_session(command):
         stop_session_process('xdg-desktop-portal-hyprland', 0.6)
 
 
+def client_command():
+    if PROFILE in TERMINALS:
+        terminal=next((x for x in ('foot','kitty','alacritty','xterm') if shutil.which(x) and (x!='foot' or os.environ.get('WAYLAND_DISPLAY'))),None)
+        if terminal is None:
+            sys.exit('Install foot, kitty or alacritty')
+        command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + launch_args(PROFILE,executable())
+    elif PROFILE=='herdr':
+        command=[str(executable())]
+    else:
+        command=[str(executable()), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
+                 '--user-data-dir='+str(STATE/'app')]
+    return command
+
+
 def serve_clicks(control, dns):
     app = None
     control.sendall(b'W')
@@ -175,14 +189,7 @@ def serve_clicks(control, dns):
             control.sendall(b'N' if app else b'F')
             continue
         if request == b'A' and app is None:
-            if PROFILE=='claude':
-                terminal=next((x for x in ('foot','kitty','alacritty','xterm') if shutil.which(x) and (x!='foot' or os.environ.get('WAYLAND_DISPLAY'))),None)
-                if terminal is None:
-                    sys.exit('Install foot, kitty or alacritty')
-                command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + [str(executable())]
-            else:
-                command=[str(executable()), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
-                         '--user-data-dir='+str(STATE/'app')]
+            command=client_command()
             app = subprocess.Popen(['setpriv', '--no-new-privs', '--inh-caps=-all',
                                     '--ambient-caps=-all', 'dbus-run-session', '--',
                                     sys.executable, str(ROOT/'bubble.py'), 'desktop-session',
@@ -356,7 +363,10 @@ async def wait_for_windows(child):
 
 def timezone_mount(etc):
     help_text=subprocess.check_output(['bwrap','--help'],stderr=subprocess.STDOUT)
-    if b'--ro-overlay' in help_text:
+    # A nested user namespace can reject overlayfs even when the binary
+    # advertises it. Use the existing read-only zone mount in that case.
+    uid_map=Path('/proc/self/uid_map').read_text().split()
+    if b'--ro-overlay' in help_text and uid_map==['0','0','4294967295']:
         return ['--overlay-src','/etc','--overlay-src',str(etc),'--ro-overlay','/etc']
     return ['--ro-bind','/usr/share/zoneinfo/'+ZONE,os.path.realpath('/etc/localtime')]
 
@@ -399,12 +409,15 @@ async def connected(mode,folder,proxy):
             *([] if mode in ('inspect','cli') else timezone_mount(etc)),
             '--ro-bind',str(path),'/run/bubble.sock','--ro-bind',str(ROOT/('resolv-proxy.conf' if PROXY_DNS else 'resolv.conf')),os.path.realpath('/etc/resolv.conf'),
             '--ro-bind',str(ROOT/'nsswitch.conf'),'/etc/nsswitch.conf',
-            '--ro-bind','/dev/null',str(SECRET),'--chdir',str(HOME)]
+            '--ro-bind','/dev/null',str(SECRET),'--chdir',os.getcwd() if mode == 'cli' else str(HOME)]
     env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy') and
            k not in ('DISPLAY','DBUS_SESSION_BUS_ADDRESS','SSH_AUTH_SOCK')}
     env.pop('NOTIFY_SOCKET', None)
     env['BUBBLE_DATA']=str(STATE)
-    for location in ('antigravity-bubble','bubblezip','bubblezip-claude','bubblezip-chatgpt'):
+    # Hide every feed, including ones saved after this standby was created.
+    SUBSCRIPTIONS.mkdir(mode=0o700,parents=True,exist_ok=True)
+    args.extend(['--tmpfs',str(SUBSCRIPTIONS)])
+    for location in ('antigravity-bubble','bubblezip','bubblezip-claude','bubblezip-chatgpt','bubblezip-herdr','bubblezip-zcode','bubblezip-herdrcli','bubblezip-zcodecli'):
         other=HOME/'.local/share'/location/'proxy'
         if other!=SECRET and other.is_file():
             args.extend(['--ro-bind','/dev/null',str(other)])
@@ -415,7 +428,18 @@ async def connected(mode,folder,proxy):
             (STATE/name).mkdir(mode=0o700,exist_ok=True)
         for key in ('OPENAI_API_KEY','CODEX_API_KEY','CODEX_CLI_PATH','CODEX_APP_SERVER_URL'):
             env.pop(key,None)
-    if PROFILE in ('claude','chatgpt'):
+    if PROFILE in ('zcode','herdr','zcodecli','herdrcli') and mode != 'inspect':
+        for key in list(env):
+            if key.startswith(('HERDR_', 'HC_')):env.pop(key,None)
+        for key,sub in [('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME','cache'),('XDG_DATA_HOME','data'),('XDG_STATE_HOME','state')]:
+            (STATE/sub).mkdir(mode=0o700,exist_ok=True)
+            env[key]=str(STATE/sub)
+        if PROFILE=='herdr':
+            env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(STATE/'config/herdr-app'),
+                       HERDR_APP_NO_UPDATE='1')
+        if PROFILE=='zcode':env['APPIMAGE_EXTRACT_AND_RUN']='1'
+        args.extend(['--tmpfs','/var/tmp'])
+    if PROFILE in ('claude','chatgpt','herdr','zcode','herdrcli','zcodecli'):
         args.extend(['--unshare-ipc','--tmpfs','/dev/shm'])
         for key in ('SSH_AGENT_PID','TMUX','STY','DOCKER_HOST','GPG_AGENT_INFO','DBUS_STARTER_ADDRESS','HYPRLAND_INSTANCE_SIGNATURE'):
             env.pop(key,None)
@@ -471,10 +495,17 @@ async def connected(mode,folder,proxy):
             pulse = runtime / 'pulse' / 'native'
             args.extend(['--ro-bind-try', str(pulse), str(pulse)])
         if mode == 'app':
-            command = [str(executable()), '--lang='+LANGUAGE]
-            command += ['--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),'--user-data-dir='+str(STATE/'app')]
+            command = client_command()
+    from agent_routes import APPS, prepare, routing
+    if PROFILE in APPS and mode in ('app','standby','cli'):
+        prepare(folder,args,env)
     args.extend(['--ro-bind',str(ROOT),str(ROOT)])
     args += [sys.executable,__file__,'inside',mode,*command]
+    async with routing(folder):
+        return await run_session(mode, args, env, listener, server, port, token)
+
+
+async def run_session(mode, args, env, listener, server, port, token):
     child = await asyncio.create_subprocess_exec(*args,env=env)
     tunnel = None
     try:
@@ -530,7 +561,7 @@ async def connected(mode,folder,proxy):
                 await asyncio.wait([session, clicks], return_when=asyncio.FIRST_COMPLETED)
                 return 1
             return clicks.result()
-        if mode == 'app' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        if mode == 'app' and PROFILE == 'antigravity' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
             return await wait_for_windows(child)
         return await child.wait()
     finally:

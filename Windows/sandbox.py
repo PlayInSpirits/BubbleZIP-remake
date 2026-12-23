@@ -1,9 +1,11 @@
 from settings import *
+from agent_route import allowed_ports
 import subprocess
 SB=Path(os.environ.get('ProgramFiles',r'C:\Program Files'))/'Sandboxie-Plus'
 def box(name):return 'BubbleZip'+name.capitalize()
 def rules(name):
-    return ['*,Allow;Port='+str(PROFILES[name])+';Address=127.0.0.1;Protocol=TCP','*,Block']
+    entries=['*,Allow;Port='+str(port)+';Address=127.0.0.1;Protocol=TCP' for port in allowed_ports(name)]
+    return [*entries,'*,Block']
 def ini(*args):
     cmd=SB/'SbieIni.exe'
     if not cmd.is_file():raise ValueError('Установите Sandboxie Plus в Program Files.')
@@ -30,9 +32,10 @@ def configure():
     ini('set','GlobalSettings','NetworkEnableWFP','y')
     for name in PROFILES:
         b=box(name)
+        if '--new-only' in sys.argv and (name not in ('zcode','herdr','zcodecli','herdrcli') or ini('query',b,'NetworkAccess')):continue
         ini('set',b,'Enabled','y')
         ini('set',b,'NetworkAccess',rules(name)[0])
-        ini('append',b,'NetworkAccess',rules(name)[1])
+        for entry in rules(name)[1:]:ini('append',b,'NetworkAccess',entry)
         ini('set',b,'ClosedFilePath',str(DATA))
         ini('set',b,'UseRuleSpecificity','y')
         if drives:ini('set',b,'OpenFilePath',drives[0])

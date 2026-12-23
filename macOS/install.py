@@ -23,6 +23,7 @@ if __name__=='__main__':
     if dest.exists():os.replace(dest,old)
     try:
         os.replace(ROOT,dest)
+        subprocess.run([sys.executable,'-B','-c','from agent_route import install_mac; install_mac()'],cwd=dest,check=True)
         plist.write_bytes(plistlib.dumps(data))
         ctl('bootstrap',domain,plist)
         subprocess.run([sys.executable,'-B',dest/'shortcut.py'],check=True)

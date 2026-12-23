@@ -1,7 +1,7 @@
 import os,shlex,sys,plistlib,shutil
 from settings import HOME,ROOT
 from installation import executable
-NAMES={'panel':'BubbleZip','claude':'Claude Code Bubble','chatgpt':'ChatGPT Bubble','antigravity':'Antigravity Bubble'}
+NAMES={'panel':'BubbleZip','herdr':'Herdr App Bubble','herdrcli':'Herdr TUI Bubble','zcodecli':'ZCode CLI Bubble','zcode':'ZCode Bubble','claude':'Claude Code Bubble','chatgpt':'ChatGPT Bubble','antigravity':'Antigravity Bubble'}
 
 def sync(name='panel',country=''):
     folder=HOME/'Applications/BubbleZip'
@@ -15,7 +15,7 @@ def sync(name='panel',country=''):
     mac=path/'Contents/MacOS'
     mac.mkdir(parents=True,exist_ok=True)
     info=dict(CFBundleName=label,CFBundleIdentifier=ident,CFBundleExecutable='start',CFBundlePackageType='APPL',LSUIElement=True)
-    if name not in ('panel','claude'):
+    if name not in ('panel','claude','herdrcli','zcodecli'):
         try:
             icon=next((executable(name).parent.parent/'Resources').glob('*.icns'))
             dest=path/'Contents/Resources/app.icns'
@@ -40,6 +40,6 @@ def sync(name='panel',country=''):
 if __name__=='__main__':
     from settings import read,profile_paths
     sync()
-    for profile in ('antigravity','chatgpt','claude'):
+    for profile in ('antigravity','chatgpt','claude','herdr','zcode','herdrcli','zcodecli'):
         state=profile_paths(profile)[0]
         if (state/'proxy').exists():sync(profile,read(state)['country'])

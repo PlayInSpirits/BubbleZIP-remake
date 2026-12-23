@@ -14,11 +14,12 @@ def module(name,changes):
 
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-    for name in ['route_guard.py','icon.svg','check.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
+    for name in ['agent_route.py','route_guard.py','icon.svg','check.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
         z.write(common/name,name)
     for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py']:
         compile((src/name).read_text(),name,'exec')
         z.write(src/name,name)
+    z.write(src.parent/'Linux/BubbleZip/app/subscriptions.py','subscriptions.py')
     module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("if '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable():panel.present()",'panel.present()'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac')])
     module('settings.py',[("Path(os.environ.get('PROGRAMDATA',HOME))","HOME/'Library/Application Support'")])
     module('connection.py',[("with_name('xray.exe')","with_name('xray')")])
@@ -32,7 +33,7 @@ if __name__=='__main__':
 """)
     updater=(common/'updater.py').read_text()
     updater=updater[:updater.index('def busy()')]+"""def busy():
-    names={'antigravity','claude','chatgpt','claude-code'}
+    names={'antigravity','claude','chatgpt','claude-code','herdr','herdr-app','zcode','herdr-core','zcode-cli'}
     for cfg in (BASE/'profiles').glob('*/settings.json'):
         client=json.loads(cfg.read_text()).get('client')
         if client:names.add(Path(client).stem.lower())

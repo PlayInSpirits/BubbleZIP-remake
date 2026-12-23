@@ -7,8 +7,12 @@ from ipaddress import IPv4Address
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
 NATIVE = (ROOT/'native').exists()
+CLIENTS = {'antigravity':'Antigravity', 'claude':'Claude Code', 'chatgpt':'ChatGPT',
+            'zcode':'ZCode', 'zcodecli':'ZCode CLI', 'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
+TERMINALS = ('claude','zcodecli','herdrcli')
 PROFILE = os.environ.get('BUBBLE_PROFILE','antigravity')
 def profile_paths(name):
+    if name in ('herdr','zcode','herdrcli','zcodecli'):return HOME/'.local/share'/('bubblezip-'+name),'bubblezip-'+name+'.service'
     if name=='chatgpt':return HOME/'.local/share/bubblezip-chatgpt','bubblezip-chatgpt.service'
     if name=='claude':
         return HOME/'.local/share/bubblezip-claude','bubblezip-claude.service'
@@ -16,6 +20,10 @@ def profile_paths(name):
         return HOME/'.local/share/antigravity-bubble','antigravity-bubble.service'
     return HOME/'.local/share/bubblezip','bubblezip.service'
 STATE,UNIT=profile_paths(PROFILE)
+SUBSCRIPTIONS = HOME/'.local/state/bubblezip-subscriptions'
+def menu_path(state):
+    return SUBSCRIPTIONS / (state.name+'.json')
+
 SECRET = STATE/'proxy'
 CONFIG = STATE/'settings.json'
 LANGS = ['en-SG','en-US','en-GB','ru-RU','de-DE','fr-FR','es-ES','ja-JP','zh-CN']

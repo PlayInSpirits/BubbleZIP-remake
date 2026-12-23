@@ -1,12 +1,13 @@
 import os, sys, json, subprocess, shutil
 from zoneinfo import available_timezones
-from PyQt6.QtWidgets import (QApplication,QInputDialog,QWidget,QLabel,QLineEdit,QComboBox,QVBoxLayout,
+from PyQt6.QtWidgets import (QApplication,QFileDialog,QInputDialog,QWidget,QLabel,QLineEdit,QComboBox,QVBoxLayout,
     QHBoxLayout,QPushButton,QCheckBox,QFrame,QMessageBox)
 from PyQt6.QtCore import QTimer,QProcess,QLockFile,Qt
 from PyQt6.QtNetwork import QLocalServer,QLocalSocket
 from PyQt6.QtGui import QIcon
-from settings import ROOT,profile_paths,LANGS,read,validate,write,proxy_line
+from settings import CLIENTS,ROOT,profile_paths,LANGS,read,validate,write,proxy_line
 from installation import executable
+from subscriptions import ServerPicker, load_menu, save_menu
 
 from bubble import current, running, python
 from settings import PROFILES, DATA
@@ -20,9 +21,10 @@ def client_path(profile):
 class Panel(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('BubbleZip')
+        from updater import VERSION
+        self.setWindowTitle('BubbleZip '+VERSION)
         self.setWindowIcon(icon)
-        self.resize(630,770)
+        self.resize(630,724)
         self.setMinimumWidth(495)
         self.setStyleSheet("""
         QWidget {background:#101622;color:#edf3ff;font:14px 'Inter','DejaVu Sans'}
@@ -41,8 +43,8 @@ class Panel(QWidget):
         QPushButton:disabled {color:#8594aa}
         """)
         box=QVBoxLayout(self)
-        box.setContentsMargins(26,22,26,22)
-        box.setSpacing(11)
+        box.setContentsMargins(24,16,24,16)
+        box.setSpacing(8)
         def row(parent):
             r=QHBoxLayout()
             r.setSpacing(10)
@@ -60,17 +62,17 @@ class Panel(QWidget):
             return b
         top=row(box)
         label(top,'').setPixmap(icon.pixmap(44,44))
-        label(top,'BubbleZip','brand')
+        label(top,'BubbleZip '+VERSION,'brand')
         top.addStretch()
         label(top,'ПРОФИЛЬ','muted')
         self.selector=QComboBox()
-        self.selector.addItems(['Antigravity','Claude Code','ChatGPT'])
+        self.selector.addItems(list(CLIENTS.values()))
         top.addWidget(self.selector)
         card=QFrame()
         card.setObjectName('card')
         box.addWidget(card)
         info=QVBoxLayout(card)
-        info.setContentsMargins(17,14,17,14)
+        info.setContentsMargins(17,10,17,10)
         self.status=label(info,'','status')
         self.note=label(info,'','muted')
         self.note.setWordWrap(True)
@@ -78,14 +80,15 @@ class Panel(QWidget):
         pr=row(box)
         label(pr,'Прокси или VPN')
         pr.addStretch()
-        self.copybtn=button(pr,'Взять настройки Antigravity',self.copy_from_ag)
+        self.copybtn=button(pr,'Скопировать из профиля…',self.copy_profile)
         self.proxy=QLineEdit()
-        self.proxy.setEchoMode(QLineEdit.EchoMode.Normal)
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
         link=row(box)
         link.addWidget(self.proxy,1)
         self.nodes=button(link,'Серверы',self.subscription)
-        self.nodes.setToolTip('Получить список VLESS по HTTPS через сеть системы. Сохранится только выбранный сервер.')
+        self.nodes.setToolTip('Загрузить или обновить список серверов по HTTPS через сеть компьютера.')
+        self.picker=ServerPicker(self.proxy,self.nodes)
+        box.addWidget(self.picker)
         dns=row(box)
         label(dns,'DNS · DoH','muted')
         self.doh=QComboBox()
@@ -106,7 +109,10 @@ class Panel(QWidget):
         self.country=QLineEdit(cfg['country'])
         self.country.setReadOnly(True)
         self.country.setPlaceholderText('Авто')
-        self.proxy.textChanged.connect(lambda t:self.country.setText(self.base['country'] if t and t==self.saved_line else ''))
+        self.picker.changed.connect(self.update_country)
+        self.picker.combo.activated.connect(lambda _:self.message(
+            'Нажмите «Сохранить и применить» для проверки страны.' if self.dirty()
+            else 'Сервер уже выбран для этого профиля.'))
         self.country.setFixedWidth(74)
         field('Страна').addWidget(self.country)
         self.zone=QComboBox()
@@ -142,6 +148,19 @@ class Panel(QWidget):
         self.client.setPlaceholderText('Введите путь или нажмите «Найти»')
         r.addWidget(self.client,1)
         button(r,'Найти',self.detect)
+        button(r,'Выбрать…',lambda:self.pick_file(self.client))
+        self.clirow=QWidget()
+        cli=QHBoxLayout(self.clirow)
+        cli.setContentsMargins(0,0,0,0)
+        cli.setSpacing(10)
+        self.clilabel=label(cli,'','muted')
+        self.agentcli=QLineEdit()
+        self.agentcli.setClearButtonEnabled(True)
+        self.agentcli.textChanged.connect(self.agentcli.setToolTip)
+        self.agentcli.setPlaceholderText('Автопоиск для Herdr и ZCode')
+        cli.addWidget(self.agentcli,1)
+        button(cli,'Выбрать…',lambda:self.pick_file(self.agentcli))
+        box.addWidget(self.clirow)
         r=row(box)
         self.savebtn=button(r,'Сохранить и применить',self.save)
         self.savebtn.setToolTip('Обновить настройки и ярлык в меню «Пуск». При изменении сети перезапускается только выбранный туннель.')
@@ -149,7 +168,19 @@ class Panel(QWidget):
         self.testbtn.setToolTip('Проверить страну и прямые TCP-подключения IPv4 и IPv6 в Sandboxie')
         self.launchbtn=button(box,'Открыть Antigravity',self.launch)
         self.launchbtn.setObjectName('main')
-        label(box,'Служба Bubble работает независимо от панели.','muted').setWordWrap(True)
+        self.routes=QWidget()
+        routebox=QHBoxLayout(self.routes)
+        routebox.setSpacing(8)
+        routebox.setContentsMargins(0,0,0,0)
+        self.routebuttons={}
+        for name,caption in [('chatgpt','Codex'),('claude','Claude Code'),('antigravity','Antigravity')]:
+            b=button(routebox,caption,lambda checked=False,n=name:self.selector.setCurrentIndex(tuple(CLIENTS).index(n)))
+            b.setStyleSheet('font-size:13px;padding:8px 5px')
+            b.setToolTip('Открыть настройки маршрута '+caption)
+            self.routebuttons[name]=(b,caption)
+        box.addWidget(self.routes)
+        self.hint=label(box,'','muted')
+        self.hint.setWordWrap(True)
         self.job=QProcess(self)
         self.node_timer=QTimer(self)
         self.node_timer.setSingleShot(True)
@@ -163,21 +194,30 @@ class Panel(QWidget):
         self.profile=None
         self.selector.currentIndexChanged.connect(self.select)
         self.select(0)
+    def pick_file(self,field):
+        title='Выберите файл агента для Herdr и ZCode' if field is self.agentcli else 'Выберите приложение'
+        path,_=QFileDialog.getOpenFileName(self,title,field.text() or os.path.expanduser('~'))
+        if path:
+            field.setText(path)
+            field.setCursorPosition(0)
     def detect(self):
         name=client_path(self.profile)
         if name!=self.client.text():
             self.client.setText(name)
 
-        self.client.setPlaceholderText('Не найдено. Проверьте установку.')
+        self.client.setPlaceholderText('Укажите путь к zcode.cjs или исполняемому файлу.' if self.profile=='zcodecli' else 'Не найдено. Проверьте установку.')
     def config(self):
         cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()
         if url!='https://9.9.9.9/dns-query':cfg['doh']=url
         if self.client.text().strip():cfg['client']=self.client.text().strip()
+        if self.profile in ('antigravity','chatgpt') and self.agentcli.text().strip():
+            cfg['agent_cli']=self.agentcli.text().strip()
         return cfg
     def subscription(self):
+        if self.job.state()!=QProcess.ProcessState.NotRunning:return
         if not self.proxy.text().strip().startswith('https://'):
-            self.message('Вставьте HTTPS-ссылку на подписку VLESS.')
+            self.message('Вставьте HTTPS-ссылку на подписку.')
             return
         if QMessageBox.question(self,'Подписка','Загрузить список серверов через сеть компьютера? Провайдер подписки увидит текущий IP.')!=QMessageBox.StandardButton.Yes:return
         self.kind='nodes'
@@ -188,18 +228,40 @@ class Panel(QWidget):
         self.job.closeWriteChannel()
         self.node_timer.start(20000)
 
-    def populate(self,cfg,line):
+    def populate(self,cfg,line,menu=None):
         self.doh.setCurrentText(cfg.get('doh','https://9.9.9.9/dns-query'))
         self.zone.setCurrentText(cfg['zone'])
         self.lang.setCurrentText(cfg['language'])
-        self.country.setText(cfg['country'] if line and line==self.saved_line else '')
         self.client.setText(cfg.get('client',''))
-        self.proxy.setText(line)
-        self.proxy.setCursorPosition(0)
+        self.agentcli.setText(cfg.get('agent_cli',''))
+        self.agentcli.setCursorPosition(0)
+        self.picker.restore(line,menu)
+    def update_country(self):
+        line=self.picker.line()
+        self.country.setText(self.base['country'] if line and line==self.saved_line else '')
+    def dirty(self):
+        return (self.config()!=self.base or self.picker.line()!=self.saved_line
+                or self.picker.snapshot()!=self.saved_menu)
     def select(self,index):
         if self.profile:
-            self.drafts[self.profile]=(self.config(),self.proxy.text())
-        self.profile=('antigravity','claude','chatgpt')[index]
+            self.drafts[self.profile]=(self.config(),self.proxy.text(),self.picker.snapshot())
+        self.profile=tuple(CLIENTS)[index]
+        self.clirow.setVisible(self.profile in ('antigravity','chatgpt'))
+        self.clilabel.setText('Путь к agy' if self.profile=='antigravity' else 'Путь к codex')
+        host=self.profile in ('zcode','zcodecli','herdr','herdrcli')
+        self.routes.setVisible(host)
+        if host:
+            for name,(btn,caption) in self.routebuttons.items():
+                state=profile_paths(name)[0]
+                try:
+                    code=read(state)['country'] if (state/'proxy').stat().st_size else '—'
+                except (OSError,ValueError,KeyError):
+                    code='—'
+                btn.setText(caption+' · '+code)
+            self.hint.setText('Выберите агента выше, чтобы настроить его прокси. Встроенные запросы идут через профиль приложения.')
+        else:
+            command={'chatgpt':'codex','antigravity':'agy','claude':'claude'}[self.profile]
+            self.hint.setText('Этот профиль также использует внешняя команда '+command+' в Herdr и ZCode, запущенных через Bubble.')
         self.state,self.unit=profile_paths(self.profile)
         self.secret=self.state/'proxy'
         self.base=read(self.state)
@@ -212,28 +274,39 @@ class Panel(QWidget):
             self.saved_line=self.secret.read_text().strip().splitlines()[-1]
         except (OSError,IndexError):
             self.saved_line=''
-        self.populate(*self.drafts.get(self.profile,(self.base,self.saved_line)))
-        self.copybtn.setVisible(index!=0)
+        self.saved_menu=load_menu(self.state,self.saved_line)
+        self.populate(*self.drafts.get(self.profile,(self.base,self.saved_line,self.saved_menu)))
+        self.copybtn.setVisible(True)
         self.russian.setVisible(index==0)
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
+        self.client.setPlaceholderText('Путь к отдельному ZCode CLI или zcode.cjs' if self.profile=='zcodecli' else 'Введите путь или нажмите «Найти»')
         self.launchbtn.setText('Открыть '+self.selector.currentText())
         self.refresh()
-        self.message('Изменения не сохранены.' if self.config()!=self.base or self.proxy.text()!=self.saved_line else
+        self.message('Изменения не сохранены.' if self.dirty() else
                      'Проверка страны перед каждым запуском.' if self.secret.exists() else 'Для этого профиля пока нет прокси.')
-    def copy_from_ag(self):
-        if self.profile=='antigravity':return
-        source,_=profile_paths('antigravity')
+    def copy_profile(self):
+        choices={label:name for name,label in CLIENTS.items()
+                 if name!=self.profile and (profile_paths(name)[0]/'proxy').is_file()}
+        if not choices:
+            self.message('Сначала сохраните прокси в другом профиле.')
+            return
+        label,ok=QInputDialog.getItem(self,'Копирование настроек','Источник',list(choices),0,False)
+        if not ok:return
+        source,_=profile_paths(choices[label])
         try:
             line=proxy_line((source/'proxy').read_text().strip().splitlines()[-1])
             cfg=read(source)
             validate(cfg)
         except (ValueError,OSError,IndexError):
-            self.message('Сначала сохраните рабочий профиль Antigravity.')
+            self.message('Не удалось прочитать профиль.')
             return
         cfg['client']=self.client.text()
+        cfg['agent_cli']=self.agentcli.text()
         cfg['doh']=self.doh.currentText()
-        self.populate(cfg,line)
-        self.message('Прокси и регион скопированы. DNS сохранён без изменений. Нажмите «Сохранить и применить».')
+        menu=load_menu(source,line)
+        self.populate(cfg,line,menu)
+        self.message('Подписка скопирована. Выберите сервер для этого профиля и сохраните настройки.' if menu
+                     else 'Прокси и регион скопированы. DNS сохранён без изменений. Нажмите «Сохранить и применить».')
     def present(self):
         self.showNormal()
         self.raise_()
@@ -256,10 +329,18 @@ class Panel(QWidget):
         cfg=self.config()
         try:
             validate(cfg)
+            agent=cfg.get('agent_cli')
+            if agent and not (os.path.isabs(agent) and os.path.isfile(agent) and
+                              (agent.lower().endswith('.exe') if os.name=='nt' else os.access(agent,os.X_OK))):
+                raise ValueError('Укажите исполняемый файл агента или очистите поле для автопоиска.')
             path=cfg.get('client')
-            if path and not (os.path.isabs(path) and os.path.isfile(path) and path.lower().endswith('.exe')):
-                raise ValueError('Укажите полный путь к исполняемому файлу.')
-            line=self.proxy.text().strip()
+            if self.profile=='zcodecli' and path and path.lower().replace(chr(92),'/').endswith('/resources/glm/zcode.cjs'):
+                raise ValueError('Нужен отдельный ZCode CLI. Встроенный модуль ZCode не содержит терминальный интерфейс.')
+            if path and not (os.path.isabs(path) and os.path.isfile(path) and (path.lower().endswith('.exe') or (self.profile=='zcodecli' and path.lower().endswith('.cjs')))):
+                raise ValueError('Укажите путь к EXE или к zcode.cjs для ZCode CLI.')
+            line=self.picker.line()
+            if self.picker.items and not line:
+                raise ValueError('Выберите сервер из списка.')
             if line:line=proxy_line(line)
             else:raise ValueError('Вставьте адрес прокси или ссылку VLESS.')
             if running(self.unit):
@@ -269,7 +350,11 @@ class Panel(QWidget):
         except (OSError,subprocess.TimeoutExpired):self.message('Не удалось сохранить настройки. Проверьте доступ к службе.')
     def ready(self):
         if self.job.state()!=QProcess.ProcessState.NotRunning:return False
-        if not self.secret.exists() or self.config()!=self.base or self.proxy.text()!=self.saved_line:
+        if self.picker.items and not self.picker.line():
+            self.present()
+            self.message('Выберите сервер из списка и сохраните настройки.')
+            return False
+        if not self.secret.exists() or self.dirty():
             self.present()
             self.message('Сначала сохраните настройки.')
             return False
@@ -290,7 +375,7 @@ class Panel(QWidget):
         self.message({'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','save':'Применяем настройки…'}[kind])
         for b in self.findChildren(QPushButton):b.setEnabled(False)
         self.selector.setEnabled(False)
-        for w in (self.country,self.zone,self.lang,self.proxy,self.doh,self.client,self.russian):w.setEnabled(False)
+        for w in (self.country,self.zone,self.lang,self.proxy,self.picker,self.doh,self.client,self.agentcli,self.russian):w.setEnabled(False)
         self.job.start(str(python),['-B',str(ROOT/'actions.py'),kind,self.profile,'ru' if self.profile=='antigravity' and self.russian.isChecked() else 'original'])
         if draft:
             self.job.write(json.dumps(draft).encode())
@@ -301,30 +386,31 @@ class Panel(QWidget):
             self.kind=''
             self.setEnabled(True)
             data=bytes(self.job.readAllStandardOutput())
-            items=json.loads(data) if data and not code else []
-            if not items:
-                self.message('Нет доступных VLESS. Проверьте ссылку и формат подписки (текст или Base64).')
-                return
-            name,ok=QInputDialog.getItem(self,'Подписка VLESS','Сервер',[n for n,_ in items],0,False)
-            if ok:
-                self.proxy.setText(dict(items)[name])
-                self.proxy.setCursorPosition(0)
-            self.message('Сохраните настройки для проверки страны выхода.' if ok else 'Выбор отменён.')
+            self.message(self.picker.received(data,code))
             return
         self.selector.setEnabled(True)
-        for w in (self.country,self.zone,self.lang,self.proxy,self.doh,self.client,self.russian):w.setEnabled(True)
+        for w in (self.country,self.zone,self.lang,self.proxy,self.picker,self.doh,self.client,self.agentcli,self.russian):w.setEnabled(True)
         for b in self.findChildren(QPushButton):b.setEnabled(True)
-        if self.kind=='save' and self.secret.is_file():
+        cache_error=False
+        if self.kind=='save' and not code and self.secret.is_file():
             saved=self.secret.read_text().strip().splitlines()
-            if saved and saved[-1]==self.proxy.text().strip():
+            if saved and saved[-1]==self.picker.line():
                 self.saved_line=saved[-1]
                 self.base=read(self.state)
-                self.populate(self.base,self.saved_line)
+                menu=self.picker.snapshot()
+                try:
+                    save_menu(self.state,menu)
+                    self.saved_menu=menu
+                except OSError:
+                    cache_error=True
+                self.populate(self.base,self.saved_line,menu)
+                self.drafts.pop(self.profile,None)
         self.refresh()
         if self.kind in ('save','appearance') and self.profile=='antigravity':
             from localize import installed
             self.russian.setChecked(installed())
         msg=bytes(self.job.readAllStandardOutput()).decode().strip()
+        if cache_error:msg='Сервер применён, но записать список подписки не удалось. Проверьте доступ к папке профиля.'
         self.message(msg or 'Ошибка службы. Проверьте настройки и подключение.')
         if code:self.present()
 
