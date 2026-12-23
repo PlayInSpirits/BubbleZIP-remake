@@ -1,8 +1,16 @@
 # BubbleZIP-remake
 
-**[Скачать BubbleZip v1.5 для Linux x86-64](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.5)** · [Windows и macOS остаются на v1.4](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.4)
+**[Скачать BubbleZip v1.6 для Linux, Windows и macOS](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.6)**
 
-В Linux v1.5 окна Herdr и T3 работают без внешнего доступа. Профили ZCode и ZCode CLI убраны из панели Linux. При обновлении BubbleZip отключает прежние службы этих оболочек и сохраняет данные. Если вам нужен ZCode, оставайтесь на v1.4.
+В BubbleZip 1.6 кнопка «Найти» показывает список программ с полными путями. Введите часть пути, чтобы отфильтровать список. Выберите нужную копию и сохраните настройки. Закрытие списка ничего не меняет.
+
+В профиле ChatGPT отдельно выбираются приложение и команда codex. В Antigravity отдельно выбираются приложение и agy. Для Claude Code используется путь к самой команде claude. Можно по-прежнему выбрать файл вручную. Поиск не запускает программы. Разные ярлыки с одним путём, которые отличаются только аргументами, автоматически не разделяются.
+
+Linux x86-64 поддерживает T3 Code и Herdr. В тестовых сборках Windows x64 и macOS Intel/Apple Silicon сохранены Herdr и ZCode. Сетевая изоляция T3 из Linux на них не переносилась.
+
+На Linux проверены интерфейс и маршруты на заглушках. Windows и macOS собраны на Linux, установка и сетевые ограничения на самих Windows и macOS не проверены.
+
+В Linux с v1.5 окна Herdr и T3 работают без внешнего доступа. Профили ZCode и ZCode CLI убраны из панели Linux. При обновлении BubbleZip отключает прежние службы этих оболочек и сохраняет данные. Если вам нужен ZCode, оставайтесь на v1.4.
 
 ## T3 Code и Herdr
 

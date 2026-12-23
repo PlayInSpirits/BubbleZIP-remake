@@ -20,6 +20,7 @@ with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
         compile((src/name).read_text(),name,'exec')
         z.write(src/name,name)
     z.write(src.parent/'Linux/BubbleZip/app/subscriptions.py','subscriptions.py')
+    z.write(src.parent/'Linux/BubbleZip/app/discovery.py','discovery.py')
     module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("if '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable():panel.present()",'panel.present()'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac')])
     module('settings.py',[("Path(os.environ.get('PROGRAMDATA',HOME))","HOME/'Library/Application Support'")])
     module('connection.py',[("with_name('xray.exe')","with_name('xray')")])

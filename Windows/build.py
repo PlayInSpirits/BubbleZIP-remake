@@ -29,6 +29,7 @@ for cmd in ('agy','codex','claude'):
 for name in 'agent_route.py route_guard.py updater.py actions.py shortcut.py bubble.py checkfiles.py connection.py guard.py guest.py gui.py installation.py job.py localize.py monitor.py probe.py sandbox.py service.py settings.py setup.py check.svg icon.svg LICENSE-Xray LICENSE-antigravity-ru ru-2.36.0.zip xray.exe README.txt Remove-Service.cmd'.split():
     shutil.copyfile(name,app/name)
 shutil.copyfile('../Linux/BubbleZip/app/subscriptions.py',app/'subscriptions.py')
+shutil.copyfile('../Linux/BubbleZip/app/discovery.py',app/'discovery.py')
 shutil.copytree('runtime',app/'runtime',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.lock'))
 files=sorted(p for p in app.rglob('*') if p.is_file())
 (app/'files.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(app).as_posix()+'\n' for p in files),encoding='utf8')

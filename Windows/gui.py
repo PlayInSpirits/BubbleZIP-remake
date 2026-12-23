@@ -159,6 +159,7 @@ class Panel(QWidget):
         self.agentcli.textChanged.connect(self.agentcli.setToolTip)
         self.agentcli.setPlaceholderText('Автопоиск для Herdr и ZCode')
         cli.addWidget(self.agentcli,1)
+        button(cli,'Найти',lambda:self.detect(cli=True))
         button(cli,'Выбрать…',lambda:self.pick_file(self.agentcli))
         box.addWidget(self.clirow)
         r=row(box)
@@ -200,12 +201,16 @@ class Panel(QWidget):
         if path:
             field.setText(path)
             field.setCursorPosition(0)
-    def detect(self):
-        name=client_path(self.profile)
-        if name!=self.client.text():
-            self.client.setText(name)
+    def detect(self, checked=False, *, cli=False):
+        from discovery import discover, choose
+        field=self.agentcli if cli else self.client
+        if not field.isEnabled():return
+        default='' if cli else (client_path(self.profile))
+        paths=discover(self.profile,cli,(field.text(),default))
+        if not paths:
+            return self.message('Ничего не найдено. Укажите файл через «Выбрать…».')
+        choose(field,paths)
 
-        self.client.setPlaceholderText('Укажите путь к zcode.cjs или исполняемому файлу.' if self.profile=='zcodecli' else 'Не найдено. Проверьте установку.')
     def config(self):
         cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()

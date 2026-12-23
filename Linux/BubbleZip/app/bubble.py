@@ -100,7 +100,11 @@ def client_command():
             sys.exit('Install foot, kitty or alacritty')
         command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + launch_args(PROFILE,executable())
     else:
-        command=[str(executable()), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
+        binary=executable()
+        # Sandbox launchers own their user-data directory inside the nested home.
+        if PROFILE=='chatgpt' and binary.parent==HOME/'.local/bin' and binary.name.startswith('chatgpt-'):
+            return [str(binary)]
+        command=[str(binary), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
                  '--user-data-dir='+str(STATE/'app')]
     return command
 
