@@ -16,6 +16,15 @@ def programs():
     c.oledll.shell32.SHGetFolderPathW(None,2,None,0,buf) # CSIDL_PROGRAMS
     return Path(buf.value)/'BubbleZip'
 
+def desktop_folder():
+    # CSIDL_DESKTOPDIRECTORY follows Windows folder redirection.
+    buf = c.create_unicode_buffer(260)
+    c.oledll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf)
+    folder = Path(buf.value)
+    if not folder.is_absolute():
+        raise OSError('Windows не вернула папку рабочего стола.')
+    return folder
+
 def guid(value):
     return c.create_string_buffer(uuid.UUID(value).bytes_le)
 
@@ -70,9 +79,9 @@ def shortcut_icon(profile,*,desktop=False):
 def same_icon(actual,expected):
     return os.path.normcase(os.path.normpath(actual))==os.path.normcase(os.path.normpath(str(expected)))
 
-def launch_args(profile,desktop=False):
+def launch_args(profile,desktop=False,*,codex=False):
     return subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),
-        'launch-host' if profile=='t3' else 'launch-desktop' if desktop else 'launch',
+        'launch-codex' if codex else 'launch-host' if profile=='t3' else 'launch-desktop' if desktop else 'launch',
         profile,'--shortcut'])
 
 def refresh_icons():
@@ -117,19 +126,66 @@ def refresh_icons():
             print('Skipped shortcut icon:',dest.name,str(exc))
     return count
 
-def sync(profile,country,*,desktop=False):
+def link_name(profile, desktop, codex):
+    from profile_catalog import label
+    name = NAMES.get(profile,label(profile))
+    if desktop or codex:
+        title = 'Claude Desktop' if desktop else 'Codex'
+        name = title if profile in NAMES else title+' '+name
+    name += ' Bubble'
+    if profile not in NAMES:
+        name=re.sub(r'[<>:"/\\|?*]+','_',name).strip(' .')+' '+profile.rsplit('-',1)[1][:8]
+    return name
+
+def desktop_status(profile, country):
+    from settings import profile_kind
+    from installation import codex_executable
+    base = profile_kind(profile)
+    if base not in ('chatgpt', 'claude', 'antigravity'):
+        return []
+    folder = desktop_folder()
+    result = []
+    variants = [False]
+    if base == 'chatgpt':
+        try:
+            codex_executable(profile)
+            variants.append(True)
+        except FileNotFoundError:
+            result.append('Codex CLI — файл не найден. Укажите путь к codex.exe.')
+    for codex in variants:
+        name = link_name(profile, False, codex)
+        path = folder / f'{name} ({country}).lnk'
+        try:
+            if not path.is_file():
+                status = 'отсутствует'
+            else:
+                args, marker, icon = inspect(path)
+                expected = 'BubbleZip / '+profile+(' codex' if codex else '')
+                if args != launch_args(profile, codex=codex) or marker != expected:
+                    status = 'другая команда запуска'
+                elif not same_icon(icon, shortcut_icon(profile)):
+                    status = 'неверный значок'
+                else:
+                    status = 'команда и значок проверены'
+        except OSError as exc:
+            status = f'ошибка чтения {exc}'
+        result.append(f'Рабочий стол · {path.name} — {status}')
+    return result
+
+def sync(profile,country,*,desktop=False,codex=False):
     from settings import profile_kind
     from profile_catalog import label
     if desktop and profile_kind(profile)!='claude':raise ValueError('desktop profile')
     folder=programs()
     folder.mkdir(parents=True,exist_ok=True)
-    name=('Claude Desktop' if desktop else NAMES.get(profile,label(profile)))+' Bubble'
-    if profile not in NAMES:
-        name=re.sub(r'[<>:"/\\|?*]+','_',name).strip(' .')+' '+profile.rsplit('-',1)[1][:8]
+    base = profile_kind(profile)
+    if codex and base != 'chatgpt':
+        raise ValueError('Codex requires a ChatGPT profile')
+    name = link_name(profile, desktop, codex)
     dest=folder/f'{name} ({country}).lnk'
     target=ROOT/'runtime/pythonw.exe'
-    args=launch_args(profile,desktop)
-    marker='BubbleZip / '+profile+(' desktop' if desktop else '')
+    args=launch_args(profile,desktop,codex=codex)
+    marker='BubbleZip / '+profile+(' desktop' if desktop else ' codex' if codex else '')
     icon=shortcut_icon(profile,desktop=desktop)
     with tempfile.TemporaryDirectory() as tmp:
         temp=Path(tmp)/'new.lnk'
@@ -143,17 +199,33 @@ def sync(profile,country,*,desktop=False):
         actual_args,actual_marker,actual_icon=inspect(temp)
         if (actual_args,actual_marker)!=(args,marker) or not same_icon(actual_icon,icon):
             raise OSError('Shortcut verification failed (arguments, description or icon)')
-        if dest.exists() and inspect(dest)[1]!=marker:raise OSError('Shortcut name conflict')
-        # The menu may live on a different volume from TEMP.
-        with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
-            staged=Path(out.name)
-            out.write(temp.read_bytes())
-        try:os.replace(staged,dest)
-        finally:staged.unlink(missing_ok=True)
-    for old in folder.glob(name+' (??).lnk'):
-        if old!=dest and inspect(old)[1]==marker:old.unlink()
+        payload = temp.read_bytes()
+    install_link(dest, payload, args, marker, name)
+    if base in ('antigravity', 'chatgpt', 'claude') and not desktop:
+        install_link(desktop_folder()/dest.name, payload, args, marker, name)
     return dest
 
+def install_link(dest, payload, args, marker, name):
+    from diagnostics import event
+    folder = dest.parent
+    if dest.is_symlink() or (dest.exists() and inspect(dest)[:2] != (args, marker)):
+        raise FileExistsError(f'На месте ярлыка уже есть другой файл: {dest}')
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as out:
+        staged = Path(out.name)
+    try:
+        staged.write_bytes(payload)
+        os.replace(staged, dest)
+    finally:
+        staged.unlink(missing_ok=True)
+    if dest.read_bytes() != payload:
+        raise OSError(f'Ошибка проверки записанного ярлыка {dest}')
+    event('actions', f'{marker}: ярлык проверен {dest}')
+    pattern = re.compile(re.escape(name) + r' \([A-Z]{2}\)\.lnk')
+    for old in folder.iterdir():
+        if old == dest or not pattern.fullmatch(old.name) or old.is_symlink():
+            continue
+        if old.is_file() and inspect(old)[:2] == (args, marker):
+            old.unlink()
 
 if __name__=='__main__':
     import sys

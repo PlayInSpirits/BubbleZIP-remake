@@ -3,7 +3,7 @@ import os,tempfile,sys
 tmp=tempfile.TemporaryDirectory()
 os.environ["PROGRAMDATA"]=tmp.name
 import sandbox as s
-values={}
+values={(s.box('claude'),'UseRuleSpecificity'): ['y']}
 def ini(op,section,key,*args):
     k=(section,key)
     if op=='query':return values.get(k,[])
@@ -19,6 +19,7 @@ for disks in [False,True,False]:
     for profile in s.PROFILES:
         b=s.box(profile)
         assert values.get((b,'OpenFilePath'),[])==(s.local_drives() if disks else [])
+        assert values[b,'UseRuleSpecificity']==['n']
         assert values[b,'NetworkAccess']==s.rules(profile)
         assert values[b,'ClosedFilePath']==[str(s.DATA)]
     values[b,'NetworkAccess'].pop()
@@ -28,7 +29,7 @@ for disks in [False,True,False]:
 # A changed credential deny or overly broad drive allow-list must fail closed.
 s.configure()
 b=s.box('claude')
-for key,bad in [('ClosedFilePath',[]),('UseRuleSpecificity',['n']),('OpenFilePath',['C:\\unsafe'])]:
+for key,bad in [('ClosedFilePath',[]),('UseRuleSpecificity',['y']),('OpenFilePath',['C:\\unsafe'])]:
     old=values.get((b,key),[]);values[b,key]=bad
     try:s.verify('claude')
     except ValueError:pass

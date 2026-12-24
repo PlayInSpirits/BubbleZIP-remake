@@ -14,6 +14,8 @@ import traceback
 
 def redact(text):
     text = re.sub(r'(?i)\b[a-z][a-z0-9+.-]*://\S+', '[адрес скрыт]', str(text))
+    # Keep only the fixed public IPv6 probe target readable in reports.
+    text = re.sub(r'\[2606:4700:4700::1111\]:(443|53)(?= — код )', r'Cloudflare DNS (IPv6), порт \1', text)
     text = re.sub(r'(?i)(?<!\w)(?!\d{2}:\d{2}:\d{2}(?=\s|$))(?:\S+@)?(?:[\w.-]+|\[[0-9a-f:]+\]):\d{1,5}:\S+', '[прокси скрыт]', text)
     text = re.sub(r'(?i)\b(?:bearer\s+|(?:password|passwd|пароль|secret|authorization|proxy|token|access_token|api[_-]?key)["\x27]?\s*[:=]\s*).*', '[данные скрыты]', text)
     text = re.sub(r'(?i)\bsk-[a-z0-9_-]{10,}', '[ключ скрыт]', text)
@@ -91,6 +93,63 @@ def record_snapshot(add):
     except Exception as exc:
         add(f'Ошибка диагностики Windows: {type(exc).__name__}: {exc}')
 
+def summary(journal, panel):
+    profile = getattr(panel, 'profile', '')
+    lines = [journal.lines[0], 'Профиль · '+profile if profile else 'Установка']
+    if profile:
+        try:
+            from settings import profile_paths, read
+            from shortcut import desktop_status
+            state = profile_paths(profile)[0]
+            if profile != 't3':
+                if (state/'proxy').is_file() and (state/'settings.json').is_file():
+                    country = read(state)['country']
+                    lines.append('Сохранённая страна · '+country)
+                    lines.extend(desktop_status(profile, country))
+                else:
+                    lines.append('Прокси и настройки профиля ещё не сохранены.')
+        except Exception as exc:
+            lines.append(f'Ошибка проверки профиля · {type(exc).__name__} {exc}')
+    recent = [row for row in journal.lines[1:] if 'Состояние Windows' not in row and (not profile or f'[{profile}]' in row)]
+    lines.extend(['', 'Последние действия', *recent[-6:]])
+    if profile:
+        sections = [('checks','Kill Switch',2), ('actions','Сохранение и запуск',9),
+                    ('monitor','Запуск в песочнице',3), ('service','Служба',2),
+                    ('broker','Ошибки прокси',2), ('agents','Агенты',2)]
+        for source, title, limit in sections:
+            path = roots()[int(source in ('service','broker'))]/(source+'.log')
+            rows = []
+            try:
+                if path.is_file() and not path.is_symlink() and not path.parent.is_symlink() and not getattr(path.parent, 'is_junction', lambda: False)():
+                    with path.open('rb') as stream:
+                        stream.seek(max(0, path.stat().st_size-65536))
+                        rows = stream.read(65536).decode('utf-8','replace').splitlines()
+            except OSError as exc:
+                rows = [f'{profile} · ошибка чтения {exc}']
+            if source == 'actions':
+                rows = [row for row in rows if profile in row or 'engine-' in row or 'Управление службой' in row]
+            elif source not in ('agents','broker'):
+                rows = [row for row in rows if re.search(r'(?<![\w-])'+re.escape(profile)+r'(?![\w-])',row)]
+            if rows:
+                lines.extend(['', title, *rows[-limit:]])
+            elif source == 'checks':
+                lines.append('Kill Switch · для этого профиля нет результата в журнале.')
+    if os.name == 'nt':
+        if profile:
+            try:
+                from engine_control import state, automatic
+                status = {1:'остановлена', 4:'работает'}.get(state(), 'меняет состояние')
+                startup = 'включён' if automatic() else 'отключён'
+                lines.insert(2, f'Служба {status} · автозапуск {startup}')
+                errors = roots()[1]/'actions.log'
+                if errors.is_file() and not errors.is_symlink():
+                    lines.extend(errors.read_text(encoding='utf-8',errors='replace').splitlines()[-1:])
+            except OSError as exc:
+                lines.append('Не удалось проверить службу: '+str(exc))
+        if journal.lines[-1].find('Состояние Windows') >= 0:
+            lines.extend(['', journal.lines[-1]])
+    return redact('\n'.join(line[:650] for line in lines))
+
 class Journal:
     def __init__(self, kind, version):
         self.lines = []
@@ -135,16 +194,21 @@ class Journal:
         view.setReadOnly(True)
         if os.name == 'nt':
             record_snapshot(self.add)
-        view.setPlainText(collect(self))
-        from PyQt6.QtGui import QTextCursor
-        view.moveCursor(QTextCursor.MoveOperation.End)
+        brief = summary(self, parent)
+        view.setPlainText(brief)
         layout.addWidget(view)
-        copy = QPushButton('Скопировать журнал')
+        copy = QPushButton('Скопировать сводку')
+        full = QPushButton('Скопировать полный журнал')
+        def copy_brief():
+            app.clipboard().setText(brief)
+            copy.setText('Сводка скопирована')
         def copy_all():
-            app.clipboard().setText(view.toPlainText())
-            copy.setText('Журнал скопирован')
-        copy.clicked.connect(copy_all)
+            app.clipboard().setText(collect(self))
+            full.setText('Журнал скопирован')
+        copy.clicked.connect(copy_brief)
+        full.clicked.connect(copy_all)
         layout.addWidget(copy)
+        layout.addWidget(full)
         close = QPushButton('Закрыть')
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)

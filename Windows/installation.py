@@ -21,6 +21,19 @@ def executable(profile=None, *, discover=False):
             return Path(p).absolute()
     raise FileNotFoundError('Укажите путь к EXE настольного клиента.')
 
+def codex_executable(profile):
+    if profile_kind(profile) != 'chatgpt':
+        raise ValueError('Нужен профиль ChatGPT.')
+    path = read(profile_paths(profile)[0]).get('agent_cli')
+    if not path and profile == 'chatgpt':
+        path = shutil.which('codex.exe', path=os.environ.get('PATH', ''))
+    if not path:
+        raise FileNotFoundError('Укажите путь к codex.exe.')
+    exe = Path(path)
+    if not exe.is_absolute() or not exe.is_file() or exe.suffix.lower() != '.exe' or exe.parent.name.lower() == 'agent-bin':
+        raise FileNotFoundError('Проверьте путь к codex.exe.')
+    return exe
+
 def valid_desktop(path, cli=None):
     try:
         p=Path(path)

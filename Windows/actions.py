@@ -3,7 +3,7 @@ os.environ['BUBBLE_PROFILE']=sys.argv[2]
 from settings import *
 from bubble import ensure,python,hidden,running
 from installation import executable,desktop_executable
-from sandbox import SB,box,verify
+from sandbox import verify
 from agent_route import HOSTS,AGENTS,snapshot
 from profile_catalog import acquire,KINDS
 
@@ -16,12 +16,8 @@ def guarded_probe(profile):
         cfg=read(profile_paths(profile)[0])
         ensure(profile)
         args=[str(profile_port(profile)),cfg['country']]
-    start=[SB/'Start.exe','/box:'+box(profile),'/wait']
-    result=subprocess.run([*start,python,'-B',ROOT/'probe.py',*args],creationflags=hidden,timeout=90 if profile=='t3' else 45)
-    from diagnostics import event
-    event('checks',f'{profile}: Sandboxie/WFP, код {result.returncode} (47 = успешно)')
-    if result.returncode!=47:
-        raise ValueError({11:'Нет подтверждения WFP у процесса или потомка. Перезагрузите Windows.',14:'Нет подтверждения блокировки. Запуск отменён.',12:'Есть прямой выход в сеть!',13:'Страна выхода не совпадает.'}.get(result.returncode,'Проверка Sandboxie или ipinfo.io не пройдена.'))
+    from probe import run_check
+    run_check(profile, args, sys.argv[1])
     return True
 
 def sync_rules():
@@ -76,7 +72,17 @@ def main():
                 save_stage('Обновление ярлыков')
                 sync(PROFILE,cfg['country'])
                 if base=='claude':sync(PROFILE,cfg['country'],desktop=True)
-            except OSError:raise ValueError('Профиль записан. Не удалось обновить ярлык.')
+                if base == 'chatgpt':
+                    from installation import codex_executable
+                    try:
+                        codex_executable(PROFILE)
+                    except FileNotFoundError:
+                        save_stage('Codex CLI не найден. Укажите путь к codex.exe для отдельного ярлыка.')
+                    else:
+                        sync(PROFILE, cfg['country'], codex=True)
+            except OSError as exc:
+                save_stage(f'Ошибка ярлыка: {exc}')
+                raise ValueError('Профиль записан. Не удалось обновить ярлык. Подробности в журнале.') from exc
             note=''
             if PROFILE=='antigravity':
                 from localize import apply
@@ -86,11 +92,16 @@ def main():
             return 'Профиль сохранён. Примените новые правила Sandboxie перед запуском. '+note
         guarded_probe(PROFILE)
         if mode=='check':return 'Выход '+cfg['country']+'. Прямые TCP/UDP проверки IPv4/IPv6 заблокированы.'
-        if mode not in ('launch','launch-desktop') or (mode=='launch-desktop' and base!='claude'):raise ValueError('Неизвестная команда')
+        if mode not in ('launch','launch-desktop','launch-codex') or (mode=='launch-desktop' and base!='claude'):raise ValueError('Неизвестная команда')
         if running(PROFILE):raise ValueError('Клиент уже работает.')
-        client=desktop_executable(profile=PROFILE) if mode=='launch-desktop' else executable(PROFILE)
+        if mode == 'launch-codex':
+            from installation import codex_executable
+            client = codex_executable(PROFILE)
+        else:
+            client=desktop_executable(profile=PROFILE) if mode=='launch-desktop' else executable(PROFILE)
     cmd=[str(ROOT/'runtime/pythonw.exe'),'-B',str(ROOT/'monitor.py'),PROFILE,str(client)]
     if mode=='launch-desktop':cmd.append('desktop')
+    if mode=='launch-codex':cmd.append('codex')
     subprocess.Popen(cmd,creationflags=hidden,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     import time
     for _ in range(50):
@@ -106,7 +117,12 @@ if __name__=='__main__':
         guard=updater.lease()
         if not guard:raise ValueError('Идёт обновление BubbleZip.')
         event('actions',f'{PROFILE}: {sys.argv[1]}')
-        message=main()
+        from engine_control import MODES, request, session_guard
+        if sys.argv[1] in MODES:
+            message = request(sys.argv[1])
+        else:
+            with session_guard():
+                message = main()
         event('actions',f'{PROFILE}: {message}')
         if not shortcut:print(message)
     except (ValueError,OSError,subprocess.SubprocessError,KeyError) as e:

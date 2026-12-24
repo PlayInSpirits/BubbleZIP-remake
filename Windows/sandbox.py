@@ -22,7 +22,7 @@ def verify(name):
     if (ini('query','GlobalSettings','NetworkEnableWFP')!=['y'] or
             sorted(ini('query',section,'NetworkAccess'))!=sorted(rules(name)) or
             ini('query',section,'Enabled')!=['y'] or
-            ini('query',section,'UseRuleSpecificity')!=['y'] or
+            ini('query',section,'UseRuleSpecificity')!=['n'] or
             [x.rstrip(chr(92)+'/').casefold() for x in ini('query',section,'ClosedFilePath')]
                 !=[str(DATA).rstrip(chr(92)+'/').casefold()]):
         raise ValueError('Проверьте правила Sandboxie, WFP и защиту файлов профилей. Запуск заблокирован.')
@@ -60,7 +60,8 @@ def configure():
             ini('set',b,'NetworkAccess',entries[0])
             for entry in entries[1:]:ini('append',b,'NetworkAccess',entry)
             ini('set',b,'ClosedFilePath',str(DATA))
-            ini('set',b,'UseRuleSpecificity','y')
+            # NetworkAccess uses its own WFP rule ordering. Reset the old supporter-only path option.
+            ini('set',b,'UseRuleSpecificity','n')
             if old_drives:ini('set',b,'OpenFilePath',old_drives[0])
             elif ini('query',b,'OpenFilePath'):ini('set',b,'OpenFilePath')
             for drive in old_drives[1:]:ini('append',b,'OpenFilePath',drive)

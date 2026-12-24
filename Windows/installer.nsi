@@ -1,6 +1,6 @@
 Unicode true
 RequestExecutionLevel admin
-Name "BubbleZip 2.0.2 • Windows x64"
+Name "BubbleZip 2.0.4 • Windows x64"
 OutFile "../BubbleZip-Setup-Windows.exe"
 SetCompressor zlib
 ShowInstDetails show

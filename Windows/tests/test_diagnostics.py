@@ -44,7 +44,7 @@ j.add(r'C:\Users\Пользователь\Example')
 j.add('ChatGPT.exe (PID 418)')
 def copy():
     dialog=app.activeModalWidget()
-    dialog.findChildren(QPushButton)[0].click()
+    next(b for b in dialog.findChildren(QPushButton) if b.text()=='Скопировать полный журнал').click()
     dialog.accept()
 QTimer.singleShot(50,copy)
 j.show(failed=True)

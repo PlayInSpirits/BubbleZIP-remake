@@ -32,7 +32,7 @@ if name=='t3':
     from agent_route import BIN
     env=prepare(env,home,BIN)
     args+=['--user-data-dir='+str(home/'app'),'--disable-quic']
-elif base in ('claude','herdrcli') and not desktop:
+elif meta.get('codex') or (base in ('claude','herdrcli') and not desktop):
     flags=subprocess.CREATE_NEW_CONSOLE
     if base=='herdrcli':args.extend(['--session','bubblezip'])
 elif base=='herdr':

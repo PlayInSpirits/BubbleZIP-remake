@@ -93,7 +93,9 @@ def main():
     print('Регистрация и запуск службы BubbleZipEngine')
     image=f'"{py}" -B "{base / "service.py"}"'
     cmd='config' if query().returncode==0 else 'create'
-    run(sc,cmd,NAME,'binPath=',image,'start=','auto','obj=',r'NT AUTHORITY\LocalService','DisplayName=','Bubble - Profile Network Service')
+    from engine_control import automatic
+    startup = 'auto' if cmd == 'create' or automatic() else 'demand'
+    run(sc,cmd,NAME,'binPath=',image,'start=',startup,'obj=',r'NT AUTHORITY\LocalService','DisplayName=','Bubble - Profile Network Service')
     run(sc,'failure',NAME,'reset=','86400','actions=','restart/5000/restart/15000/restart/30000')
     run(sc,'failureflag',NAME,'1')
     run(sc,'start',NAME)
@@ -105,6 +107,7 @@ $link=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:Progr
 $link.TargetPath=Join-Path $root 'runtime\\pythonw.exe'
 $link.Arguments='-B gui.py'
 $link.WorkingDirectory=$root
+$link.IconLocation=(Join-Path $root 'icons\bubblezip.ico') + ',0'
 $link.Save()
 """)
     time.sleep(2)

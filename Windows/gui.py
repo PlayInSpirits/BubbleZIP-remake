@@ -240,7 +240,7 @@ class Panel(QWidget):
 
         r=responsive(box)
         self.savebtn=button(r,'Сохранить и применить',self.save)
-        self.savebtn.setToolTip('Обновить настройки и ярлык в меню «Пуск». При изменении сети перезапускается только выбранный туннель.')
+        self.savebtn.setToolTip('Обновить настройки и ярлыки в меню «Пуск» и на рабочем столе. При изменении сети перезапускается только выбранный туннель.')
         self.testbtn=button(r,'Проверить Kill Switch',self.test)
         self.testbtn.setToolTip('Проверить страну и прямые TCP-подключения IPv4 и IPv6 в Sandboxie')
         launch_row=responsive(box)
@@ -261,6 +261,13 @@ class Panel(QWidget):
             b.setToolTip('Открыть настройки маршрута '+caption)
             self.routebuttons[name]=(b,caption)
         box.addWidget(self.routes)
+        self.engine_button = None
+        if os.name == 'nt':
+            controls = responsive(box)
+            self.autostart = QCheckBox('Автозапуск службы с Windows')
+            self.autostart.clicked.connect(self.change_autostart)
+            controls.addWidget(self.autostart)
+            self.engine_button = button(controls, 'Завершить Bubble', self.toggle_engine)
         self.hint=label(box,'','muted')
         self.hint.setWordWrap(True)
         box.addStretch(1)
@@ -533,12 +540,48 @@ class Panel(QWidget):
             event.ignore()
             return
         QApplication.quit()
+    def engine_status(self):
+        if self.engine_button is None or self.job.state() != QProcess.ProcessState.NotRunning:
+            return
+        from engine_control import automatic, state
+        try:
+            self.autostart.setChecked(automatic())
+            status = state()
+        except OSError as exc:
+            self.message('Служба BubbleZip недоступна. '+str(exc))
+            status = 0
+        self.autostart.setEnabled(status in (1, 4))
+        self.engine_button.setEnabled(status in (1, 4))
+        captions = {1:'Запустить Bubble', 4:'Завершить Bubble', 0:'Служба недоступна'}
+        self.engine_button.setText(captions.get(status, 'Ожидание службы…'))
+
+    def change_autostart(self, checked):
+        self.start('engine-auto' if checked else 'engine-manual')
+
+    def toggle_engine(self):
+        from engine_control import state
+        try:
+            status = state()
+        except OSError as exc:
+            return self.message(str(exc))
+        if status == 1:
+            return self.start('engine-start')
+        if status != 4:
+            return self.engine_status()
+        answer = QMessageBox.question(self, 'Завершить Bubble?',
+            'Все приложения и агенты в песочницах BubbleZip будут принудительно закрыты. '
+            'Несохранённые изменения могут потеряться. Затем будут остановлены прокси и служба BubbleZip.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.start('engine-stop')
+
     def refresh(self):
+        self.engine_status()
         if self.profile=='t3':
             self.status.setText('● T3 запущен' if running('t3') else '○ T3 не запущен • без собственного прокси')
             return
         active=current(self.unit)
-        status='●  Локальный прокси запущен' if active else '○  Bubble не запущен'
+        status='●  Локальный прокси запущен' if active else '○  Прокси профиля не активен'
         self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
         self.status.setStyleSheet('color:'+('#6be4c6' if active else '#ffcb87'))
     def message(self,msg):
@@ -617,7 +660,11 @@ class Panel(QWidget):
         self.start('launch-desktop')
     def start(self,kind,draft=None):
         self.kind=kind
-        self.message({'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','launch-desktop':'Запрашиваем запуск Claude Desktop через Bubble…','save':'Применяем настройки…','save-host':'Сохраняем путь T3…','launch-host':'Запрашиваем изолированный запуск T3…','check-host':'Проверяем локальный T3…','rules':'Применяем правила Sandboxie…'}[kind])
+        if self.engine_button is not None:
+            self.autostart.setEnabled(False)
+        self.message({'engine-auto':'Включаем автозапуск…','engine-manual':'Отключаем автозапуск…',
+                      'engine-stop':'Закрываем сеансы перед остановкой службы…','engine-start':'Запускаем службу…',
+                      'appearance':'Обновляем перевод…','check':'Проверяем страну и прямые соединения…','launch':'Запрашиваем запуск через Bubble…','launch-desktop':'Запрашиваем запуск Claude Desktop через Bubble…','save':'Применяем настройки…','save-host':'Сохраняем путь T3…','launch-host':'Запрашиваем изолированный запуск T3…','check-host':'Проверяем локальный T3…','rules':'Применяем правила Sandboxie…'}[kind])
         for b in self.findChildren(QPushButton):b.setEnabled(False)
         self.selector.setEnabled(False)
         for w in (self.country,self.zone,self.lang,self.proxy,self.picker,self.doh,self.client,self.agentcli,self.russian,self.account):w.setEnabled(False)
@@ -669,6 +716,8 @@ class Panel(QWidget):
         if cache_error:msg='Сервер применён, но записать список подписки не удалось. Проверьте доступ к папке профиля.'
         self.message(msg or 'Ошибка службы. Проверьте настройки и подключение.')
         if code:self.present()
+        elif self.kind == 'engine-stop':
+            QApplication.quit()
 
 if __name__=='__main__':
     os.umask(0o077)
