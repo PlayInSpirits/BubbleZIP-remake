@@ -94,6 +94,11 @@ class Panel(QWidget):
         label(brand,'').setPixmap(icon.pixmap(44,44))
         label(brand,'BubbleZip '+VERSION,'brand')
         brand.addStretch()
+        self.journal=None
+        if sys.platform=='win32':
+            from diagnostics import Journal
+            self.journal=Journal('panel',VERSION)
+            button(brand,'Журнал',lambda:self.journal.show(self))
         profile_row=QHBoxLayout()
         top.addLayout(profile_row)
         label(profile_row,'ПРОФИЛЬ','muted')
@@ -538,6 +543,7 @@ class Panel(QWidget):
         self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
         self.status.setStyleSheet('color:'+('#6be4c6' if active else '#ffcb87'))
     def message(self,msg):
+        if self.journal:self.journal.add(f'[{self.profile}] {msg}')
         self.note.setText(msg)
     def save(self):
         import updater
@@ -621,6 +627,10 @@ class Panel(QWidget):
             self.job.write(json.dumps(draft).encode())
             self.job.closeWriteChannel()
     def finished(self,code,*args):
+        if self.journal:
+            self.journal.add(f'[{self.profile}] {self.kind}: код {code}')
+            if code and self.kind!='nodes':
+                self.journal.add(bytes(self.job.readAllStandardError()).decode('utf-8','replace'))
         if self.kind=='nodes':
             self.node_timer.stop()
             self.kind=''

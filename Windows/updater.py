@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.9'
+VERSION='v1.91'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'
@@ -45,6 +45,9 @@ TERMINAL={'success','error'}
 def publish(phase,message,done=None,total=None):
     if phase not in ACTIVE|TERMINAL:raise ValueError('status phase')
     CACHE.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if WIN:
+        from diagnostics import event
+        event('updates',f'{phase}: {message} {done or 0}/{total or 0}')
     row={'phase':phase,'message':message,'ts':time.time()}
     if done is not None and total is not None:row.update(done=int(done),total=int(total))
     with tempfile.NamedTemporaryFile('w',dir=CACHE,delete=False,encoding='utf8') as f:
@@ -71,6 +74,9 @@ def read_status():
     except (OSError,ValueError,TypeError,KeyError):return {}
 
 def busy():
+    return bool(blockers())
+
+def blockers():
     names={'t3code','t3 code','t3','antigravity','claude','chatgpt','claude-code','claude-desktop','zcode','herdr','herdr-app','herdr-core','zcode-cli'}
     from settings import profile_ports
     for d in (['profiles/'+p for p in (*profile_ports(),'t3')] if WIN else []):
@@ -80,9 +86,14 @@ def busy():
             for k in ('client','desktop_client','agent_cli'):
                 if cfg.get(k):names.add(Path(cfg[k]).stem.lower())
     if WIN:
-        listing=subprocess.check_output(['tasklist.exe','/NH','/FO','CSV'],timeout=15,creationflags=HIDDEN)
-        rows=[r[0] for r in csv.reader(listing.decode('mbcs',errors='replace').splitlines()) if len(r)>=5]
-        return not rows or any(Path(x).stem.lower() in names for x in rows)
+        try:
+            listing=subprocess.check_output(['tasklist.exe','/NH','/FO','CSV'],timeout=15,creationflags=HIDDEN)
+        except (OSError,subprocess.SubprocessError) as error:
+            return ['Не удалось получить список процессов Windows: '+str(error)]
+        rows=[r for r in csv.reader(listing.decode('mbcs',errors='replace').splitlines())
+              if len(r)>=5 and r[1].isdigit()]
+        if not rows:return ['Windows не вернула читаемый список процессов. Проверьте tasklist.exe.']
+        return [f'{r[0]} (PID {r[1]})' for r in rows if Path(r[0]).stem.lower() in names]
     for d in ('bubblezip','bubblezip-chatgpt','bubblezip-zcode','bubblezip-herdr','bubblezip-zcodecli','bubblezip-herdrcli','bubblezip-claude','antigravity-bubble'):
         path=BASE.parent/d/'settings.json'
         if path.exists():
@@ -97,6 +108,7 @@ def busy():
     return False
 
 def version(tag):
+    if tag=='v1.91':tag='v1.9.1'
     if not re.fullmatch(r'v\d+\.\d+(?:\.\d+)?',tag):raise ValueError('tag')
     return tuple(map(int,tag[1:].split('.')))+(0,)*(2-tag.count('.'))
 
@@ -217,6 +229,7 @@ def stage_worker(home,path,expected):
     try:
         publish('verifying','Подготовка отдельного окна и установщика обновления.')
         shutil.copytree(home/'runtime',dst/'runtime',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+        if WIN:shutil.copyfile(home/'diagnostics.py',dst/'diagnostics.py')
         for name in ('updater.py','settings.py','profile_catalog.py'):
             shutil.copyfile(home/name,dst/name)
         publish('waiting','Обновление скачано. Ожидание закрытия клиентов.')

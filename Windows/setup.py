@@ -28,10 +28,18 @@ def preflight():
         lease=None
     else:
         lease=updater.lease(True)
-        if not lease:raise RuntimeError('Close all running BubbleZip clients before installation.')
-    if updater.busy() or any(running(name) for name in (*profile_ports(),'t3')):
+    try:
+        problems=updater.blockers()
+        for item in problems:print('Блокировка: '+item)
+        locked=[name for name in (*profile_ports(),'t3') if running(name)]
+        for name in locked:print('Занят профиль BubbleZip: '+name)
+        if not lease and '--update' not in sys.argv:
+            raise RuntimeError('Не удалось получить исключительный доступ к BubbleZip. Проверьте запущенные сеансы и обновления.')
+        if problems or locked:
+            raise RuntimeError('Устраните указанные выше блокировки и повторите установку.')
+    except Exception:
         if lease:lease.close()
-        raise RuntimeError('Close all BubbleZip clients/hosts before installation.')
+        raise
     return lease
 def main():
     if not ctypes.windll.shell32.IsUserAnAdmin():
@@ -56,8 +64,10 @@ def main():
         panel=QLockFile(str(DATA/'panel.lock'))
         if not panel.tryLock(0):raise RuntimeError('Close BubbleZip before updating.')
         panel.unlock()
+    print('Проверка запущенных клиентов')
     active_gate=preflight()
     halt()
+    print('Копирование файлов')
     base.mkdir(exist_ok=True)
     if base.is_junction() or base.is_symlink():raise RuntimeError('Invalid install path')
     shutil.copytree(ROOT,base,dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
@@ -68,15 +78,23 @@ def main():
         folder.mkdir(exist_ok=True)
         run('icacls.exe',folder,'/inheritance:r','/grant:r','*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F',
             '*S-1-5-19:(OI)(CI)RX','*'+sid+':(OI)(CI)M')
+    print('Применение сетевых правил Sandboxie')
+    logs=base/'Logs'
+    if logs.is_symlink() or logs.is_junction():raise RuntimeError('Invalid log directory')
+    logs.mkdir(exist_ok=True)
+    run('icacls.exe',logs,'/inheritance:r','/grant:r','*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F',
+        '*S-1-5-19:(OI)(CI)M','*'+sid+':(OI)(CI)RX')
     py=base/'runtime/python.exe'
     if '--update' in sys.argv:run(py,'-B',base/'sandbox.py','--new-only')
     else:run(py,'-B',base/'sandbox.py',*(['--disks'] if '--disks' in sys.argv else []))
+    print('Регистрация и запуск службы BubbleZipEngine')
     image=f'"{py}" -B "{base / "service.py"}"'
     cmd='config' if query().returncode==0 else 'create'
     run(sc,cmd,NAME,'binPath=',image,'start=','auto','obj=',r'NT AUTHORITY\LocalService','DisplayName=','Bubble - Profile Network Service')
     run(sc,'failure',NAME,'reset=','86400','actions=','restart/5000/restart/15000/restart/30000')
     run(sc,'failureflag',NAME,'1')
     run(sc,'start',NAME)
+    print('Создание ярлыков')
     run('powershell.exe','-NoProfile','-NonInteractive','-Command',"""
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'BubbleZip'
@@ -93,5 +111,7 @@ $link.Save()
 if __name__=='__main__':
     try:main()
     except Exception as exc:
-        print('Setup failed:',exc)
+        import traceback
+        traceback.print_exc()
+        print('Ошибка установки:',exc)
         sys.exit(1)

@@ -6,6 +6,10 @@ from settings import ROOT,DATA,profile_ports
 NAME='BubbleZipEngine'
 stop=threading.Event()
 workers={}
+def log(message):
+    if os.name=='nt':
+        from diagnostics import event
+        event('service', message, True)
 def revision(name):
     try:
         from profile_catalog import safe_path
@@ -22,6 +26,7 @@ def shutdown(name):
     item=workers.pop(name,None)
     if not item:return
     proc=item[1]
+    log(f'{name}: остановка брокера, PID {proc.pid}, код {proc.poll()}')
     if proc.poll() is None:
         proc.terminate()
         try:proc.wait(3)
@@ -44,15 +49,18 @@ def tick():
                     cwd=ROOT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),
                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 workers[name]=(rev,proc)
-            except OSError:pass
+                log(f'{name}: брокер запущен, PID {proc.pid}')
+            except OSError as exc:log(f'{name}: {exc}')
 
 def supervise():
+    log("Служба запущена")
     try:
         while not stop.is_set():
             tick()
             stop.wait(2)
     finally:
         for name in list(workers):shutdown(name)
+        log("Остановка службы")
 
 def scm():
     dll=C.WinDLL('advapi32',use_last_error=True)

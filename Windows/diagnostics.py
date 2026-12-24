@@ -1,0 +1,155 @@
+"""Windows setup and panel diagnostics. Never record CLI arguments or profile data."""
+import ctypes
+import datetime
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import traceback
+
+def redact(text):
+    text = re.sub(r'(?i)\b[a-z][a-z0-9+.-]*://\S+', '[адрес скрыт]', str(text))
+    text = re.sub(r'(?i)(?:\S+@)?(?:[\w.-]+|\[[0-9a-f:]+\]):\d{1,5}:\S+', '[прокси скрыт]', text)
+    text = re.sub(r'(?i)\b(?:bearer\s+|(?:password|passwd|пароль|secret|authorization|proxy|token|access_token|api[_-]?key)["\x27]?\s*[:=]\s*).*', '[данные скрыты]', text)
+    text = re.sub(r'(?i)\bsk-[a-z0-9_-]{10,}', '[ключ скрыт]', text)
+    return re.sub(r'(?i)[a-z]:\\users\\[^\\\r\n]+', '%USERPROFILE%', text)
+
+class Journal:
+    def __init__(self, kind, version):
+        self.lines = []
+        self.path = None
+        try:
+            root = Path(os.environ['LOCALAPPDATA'])/'BubbleZip'/'Logs'
+            root.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+            self.stream = tempfile.NamedTemporaryFile(dir=root, prefix=f'{kind}-{stamp}-', suffix='.log',
+                                                     mode='w', encoding='utf-8', delete=False)
+            self.path = Path(self.stream.name)
+        except (OSError, KeyError):
+            pass
+        self.add(f'BubbleZip {version} | {kind} | {platform.system()} {platform.version()} | {platform.machine()}')
+
+    def add(self, message):
+        if not message:
+            return
+        line = datetime.datetime.now().isoformat(' ', timespec='seconds')+'  '+redact(message).rstrip()
+        self.lines.append(line)
+        if self.path:
+            try:
+                self.stream.write(line+'\n')
+                self.stream.flush()
+            except OSError:
+                self.path = None
+
+    def show(self, parent=None, failed=False):
+        from PyQt6.QtWidgets import QApplication,QDialog,QLabel,QPlainTextEdit,QPushButton,QVBoxLayout
+        from PyQt6.QtCore import Qt
+        app = QApplication.instance() or QApplication(['BubbleZip'])
+        dialog = QDialog(parent)
+        dialog.setWindowTitle('Установка не завершена — журнал BubbleZip' if failed else 'Журнал BubbleZip')
+        dialog.resize(700,460)
+        layout = QVBoxLayout(dialog)
+        label = QLabel('Файл: '+str(self.path) if self.path else 'Не удалось сохранить файл. Скопируйте журнал до закрытия.')
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(label)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText(collect(self))
+        from PyQt6.QtGui import QTextCursor
+        view.moveCursor(QTextCursor.MoveOperation.End)
+        layout.addWidget(view)
+        copy = QPushButton('Скопировать журнал')
+        def copy_all():
+            app.clipboard().setText(view.toPlainText())
+            copy.setText('Журнал скопирован')
+        copy.clicked.connect(copy_all)
+        layout.addWidget(copy)
+        close = QPushButton('Закрыть')
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+def setup(args):
+    from updater import VERSION
+    report = Journal('setup', VERSION)
+    report.add('Права администратора: '+str(bool(ctypes.windll.shell32.IsUserAnAdmin())) if os.name=='nt' else 'Тестовый запуск')
+    report.add('Распаковка BubbleZip завершена. Sandboxie Plus: '+args[0])
+    result = 1
+    try:
+        if args[0].startswith('error'):
+            report.add('Не удалось установить Sandboxie Plus. Проверьте драйвер и перезагрузите Windows.')
+        else:
+            report.add('Обновление' if '--update' in args else 'Установка')
+            with subprocess.Popen([sys.executable,'-B','-u',Path(__file__).with_name('setup.py'),'--wizard',*args[1:]],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                  creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),
+                                  env=dict(os.environ,PYTHONIOENCODING='utf-8')) as process:
+                for raw in process.stdout:
+                    try:
+                        line = raw.decode('utf-8')
+                    except UnicodeDecodeError:
+                        line = raw.decode('oem',errors='replace')
+                    report.add(line)
+                result = process.wait()
+    except Exception:
+        report.add(traceback.format_exc())
+    report.add(f'Код завершения: {result}')
+    if result and '--update' not in args and '--quiet' not in args:
+        try:
+            report.show(failed=True)
+        except Exception:
+            report.add(traceback.format_exc())
+            if os.name=='nt':
+                ctypes.windll.user32.MessageBoxW(None, 'Ошибка установки. Журнал: '+str(report.path),'BubbleZip',16)
+    return result
+
+
+
+def roots():
+    return (Path(os.environ.get('LOCALAPPDATA',Path.home()))/'BubbleZip'/'Logs',
+            Path(os.environ.get('ProgramFiles',Path.home()))/'BubbleZip'/'Logs')
+
+def event(source, detail, service=False):
+    """Fixed component names only. Diagnostics must never block a launch."""
+    if os.name != 'nt':
+        return
+    try:
+        folder=roots()[int(service)]
+        folder.mkdir(parents=True,exist_ok=True)
+        path=folder/(source+'.log')
+        if path.is_symlink():
+            return
+        if path.exists() and path.stat().st_size>2_000_000:
+            path.replace(path.with_suffix('.previous.log'))
+        with path.open('a', encoding='utf-8') as f:
+            f.write(datetime.datetime.now().isoformat(' ',timespec='seconds')+'  '+redact(detail)+'\n')
+    except (OSError,ValueError,KeyError):
+        pass
+
+def collect(journal):
+    sections=[]
+    for root in roots():
+        try:
+            if root.is_symlink() or getattr(root,'is_junction',lambda:False)():
+                continue
+            files=sorted(root.glob('*.log'))
+        except OSError:
+            continue
+        for path in files:
+            try:
+                if not re.fullmatch(r'(?:(?:setup|panel)-[0-9-]+[a-z0-9_]+|(?:actions|updates|agents|monitor|checks|broker|service)(?:\.previous)?)\.log', path.name):
+                    continue
+                if path.is_symlink() or not path.is_file() or path==journal.path:
+                    continue
+                sections.append('--- '+path.name+' ---\n'+redact(path.read_text(encoding='utf-8',errors='replace')))
+            except OSError:
+                sections.append('Не удалось прочитать '+path.name)
+    return '\n'.join(sections+['--- Текущий запуск ---',*journal.lines])
+
+if __name__=='__main__':
+    sys.exit(setup(sys.argv[1:]))

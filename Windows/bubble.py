@@ -96,7 +96,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not u.hostname or not u.port or u.username:raise ValueError()
             target=resolve(self.server.proxy,self.server.doh,u.hostname)
             remote=via(self.server.proxy,target,u.port)
-        except Exception:return self.send_error(502)
+        except Exception as exc:
+            if os.name=='nt':
+                from diagnostics import event
+                event('broker',f'{self.server.server_port}: CONNECT {type(exc).__name__}, errno={getattr(exc,"errno",None)}',True)
+            return self.send_error(502)
         with remote:
             self.send_response(200,'Connection established')
             self.end_headers()
@@ -134,4 +138,10 @@ def serve(name):
             server.handle_request()
             with socket.create_connection(proxy[:2],timeout=2):pass
 
-if __name__=='__main__':serve(sys.argv[1])
+if __name__=='__main__':
+    try:serve(sys.argv[1])
+    except Exception as exc:
+        if os.name=='nt':
+            from diagnostics import event
+            event('broker',f'{sys.argv[1]}: {type(exc).__name__}, errno={getattr(exc,"errno",None)}',True)
+        raise

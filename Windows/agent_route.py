@@ -189,9 +189,16 @@ def main():
         exe,env=command(sys.argv[1])
         args=[exe,*sys.argv[2:]]
         if os.name=='nt':
-            return subprocess.call(args,env=env)
+            from diagnostics import event
+            event('agents',f'{sys.argv[1]}: запуск после проверки')
+            code=subprocess.call(args,env=env)
+            event('agents',f'{sys.argv[1]}: завершение, код {code}')
+            return code
         os.execve(exe,args,env)
     except (OSError,ValueError,TypeError,KeyError,IndexError,http.client.HTTPException):
+        if os.name=='nt':
+            from diagnostics import event
+            event('agents','Ошибка проверки или запуска агента')
         print('BubbleZip: проверьте установку агента и его прокси. Перезапустите клиент из панели.',file=sys.stderr)
         return 1
 

@@ -6,8 +6,15 @@ from profile_catalog import acquire
 from bubble import python,ensure,hidden
 from agent_route import HOSTS,snapshot
 import updater
+from diagnostics import event
+def record(message):
+    event('monitor',f'{PROFILE}: {message}')
+def failure(kind,value,tb):
+    record(f'{kind.__name__}: {value}')
+sys.excepthook=failure
+record('Проверка запуска')
 guard=updater.lease()
-if not guard:sys.exit(1)
+if not guard:record('Идёт обновление');sys.exit(1)
 lock=acquire(STATE/'client.lock')
 try:
     cfg=read()
@@ -29,6 +36,7 @@ try:
         args=[str(profile_port(PROFILE)),cfg['country']]
         port=args[0];zone,lang=cfg['zone'],cfg['language']
     probe=subprocess.run([SB/'Start.exe','/box:'+box(PROFILE),'/wait',python,'-B',ROOT/'probe.py',*args],creationflags=hidden,timeout=90 if PROFILE=='t3' else 45)
+    record(f'Проверка сети, код {probe.returncode} (47 = успешно)')
     if probe.returncode!=47:sys.exit(1)
     # Rule list and route state rechecked immediately before launch.
     verify(PROFILE)
@@ -36,5 +44,8 @@ try:
     meta={'base':base,'desktop':desktop,'routes':json.loads(rows),'codex_home':cfg.get('codex_home','')}
     cmd=[SB/'Start.exe','/box:'+box(PROFILE),'/wait',ROOT/'runtime/pythonw.exe','-B',
          ROOT/'guest.py',PROFILE,sys.argv[2],port,zone,lang,json.dumps(meta).encode().hex()]
-    sys.exit(subprocess.call(cmd))
+    record('Запуск Sandboxie')
+    result=subprocess.call(cmd)
+    record(f'Клиент завершён, код {result}')
+    sys.exit(result)
 finally:lock.unlock()

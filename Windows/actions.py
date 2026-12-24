@@ -18,6 +18,8 @@ def guarded_probe(profile):
         args=[str(profile_port(profile)),cfg['country']]
     start=[SB/'Start.exe','/box:'+box(profile),'/wait']
     result=subprocess.run([*start,python,'-B',ROOT/'probe.py',*args],creationflags=hidden,timeout=90 if profile=='t3' else 45)
+    from diagnostics import event
+    event('checks',f'{profile}: Sandboxie/WFP, код {result.returncode} (47 = успешно)')
     if result.returncode!=47:
         raise ValueError({11:'Нет подтверждения WFP у процесса или потомка. Перезагрузите Windows.',14:'Нет подтверждения блокировки. Запуск отменён.',12:'Есть прямой выход в сеть!',13:'Страна выхода не совпадает.'}.get(result.returncode,'Проверка Sandboxie или ipinfo.io не пройдена.'))
     return True
@@ -87,15 +89,19 @@ def main():
         if running(PROFILE):return 'Проверка пройдена. Запуск в Sandboxie запрошен; дождитесь окна клиента.'
     raise ValueError('Не удалось запустить клиент.')
 if __name__=='__main__':
+    from diagnostics import event
     shortcut='--shortcut' in sys.argv
     if sys.stdout:sys.stdout.reconfigure(encoding='utf-8')
     try:
         import updater
         guard=updater.lease()
         if not guard:raise ValueError('Идёт обновление BubbleZip.')
+        event('actions',f'{PROFILE}: {sys.argv[1]}')
         message=main()
+        event('actions',f'{PROFILE}: {message}')
         if not shortcut:print(message)
     except (ValueError,OSError,subprocess.SubprocessError,KeyError) as e:
+        event('actions',f'{PROFILE}: {type(e).__name__}: {e}')
         message=str(e) if isinstance(e,ValueError) else 'Ошибка запуска. Проверьте службу, путь и права.'
         if shortcut:
             import ctypes

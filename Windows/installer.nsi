@@ -1,6 +1,6 @@
 Unicode true
 RequestExecutionLevel admin
-Name "BubbleZip • Windows x64"
+Name "BubbleZip 1.91 • Windows x64"
 OutFile "../BubbleZip-Setup-Windows.exe"
 SetCompressor zlib
 ShowInstDetails show
@@ -18,6 +18,8 @@ ShowInstDetails show
 !define MUI_FINISHPAGE_TEXT "Перезагрузите Windows, затем откройте BubbleZip через меню Пуск. Настройте профиль и выполните проверку Kill Switch. Служба запускается автоматически."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
+Var SandboxStatus
+Var QuietLog
 Var TestOnly
 Var AutoUpdate
 Function .onInit
@@ -39,6 +41,10 @@ Function .onInit
 FunctionEnd
 Section "Панель, служба и Sandboxie Plus" Main
   SectionIn RO
+  StrCpy $QuietLog ""
+  IfSilent 0 +2
+  StrCpy $QuietLog "--quiet"
+  StrCpy $SandboxStatus "existing"
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "/oname=Sandboxie.exe" "build/Sandboxie.exe"
@@ -56,9 +62,11 @@ Section "Панель, служба и Sandboxie Plus" Main
   ${EndIf}
   IfFileExists "$PROGRAMFILES64\Sandboxie-Plus\SbieIni.exe" ready
   DetailPrint "Установка Sandboxie Plus 1.19.2"
+  StrCpy $SandboxStatus "installed"
   ExecWait '"$PLUGINSDIR\Sandboxie.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="$PROGRAMFILES64\Sandboxie-Plus"' $0
   IfFileExists "$PROGRAMFILES64\Sandboxie-Plus\SbieIni.exe" ready
-  MessageBox MB_ICONSTOP "Не удалось установить Sandboxie Plus. Код $0. Перезагрузите Windows и повторите установку."
+  ExecWait '"$OUTDIR\runtime\pythonw.exe" -B "$OUTDIR\diagnostics.py" "error-$0" $QuietLog' $2
+  MessageBox MB_ICONSTOP "Не удалось установить Sandboxie Plus. Код $0. Перезагрузите Windows и повторите установку." /SD IDOK
   SetErrorLevel 2
   Abort
   ready:
@@ -74,13 +82,21 @@ Section -Install
     StrCpy $1 "--update"
   ${EndIf}
   DetailPrint "Настройка сетевых правил и службы"
-  nsExec::ExecToLog '"$OUTDIR\runtime\python.exe" -B "$OUTDIR\setup.py" --wizard $1'
-  Pop $0
+  DetailPrint "Журнал установки: $LOCALAPPDATA\BubbleZip\Logs"
+  ClearErrors
+  ExecWait '"$OUTDIR\runtime\pythonw.exe" -B "$OUTDIR\diagnostics.py" $SandboxStatus $1 $QuietLog' $0
+  IfErrors launch_failed
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Установка не завершена. Проверьте журнал в окне мастера." /SD IDOK
+    DetailPrint "Установка не завершена. Журнал: $LOCALAPPDATA\BubbleZip\Logs"
     SetErrorLevel 3
     Abort
   ${EndIf}
+  Goto completed
+  launch_failed:
+    MessageBox MB_ICONSTOP "Не удалось запустить модуль установки BubbleZip." /SD IDOK
+    SetErrorLevel 3
+    Abort
+  completed:
 SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
 !insertmacro MUI_DESCRIPTION_TEXT ${Main} "Панель BubbleZip, служба Bubble и драйвер Sandboxie Plus. Интернет для загрузки компонентов не нужен."
