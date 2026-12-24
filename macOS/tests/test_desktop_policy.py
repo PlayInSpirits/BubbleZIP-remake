@@ -144,13 +144,13 @@ with patch.object(gui,'current',return_value=False),patch.object(gui,'running',r
     assert panel.selector.findData(ca)>=0 and panel.selector.findData(cb)>=0
     for width,height in ((360,260),(600,724),(960,860)):
         panel.resize(width,height);app.processEvents()
-        for name in ('chatgpt','claude','antigravity','herdr','herdrcli','zcode','zcodecli','t3',ca,cb,aa):
+        for name in ('chatgpt','claude','antigravity','herdr','herdrcli','t3',ca,cb,aa):
             panel.go_profile(name);app.processEvents()
             assert panel.profile==name
             assert panel.netbox.isVisible()==(name!='t3')
             assert not panel.rulesbtn.isVisible()
-            assert panel.routes.isVisible()==(name in ('herdr','herdrcli','zcode','zcodecli','t3'))
+            assert panel.routes.isVisible()==(name in ('herdr','herdrcli','t3'))
     panel.go_profile('t3');assert 'Codex Singapore' in panel.routebuttons['chatgpt'][0].text()
     panel.go_profile('herdr');assert 'Codex Germany' in panel.routebuttons['chatgpt'][0].text()
     panel.hide()
-print('macOS v1.9: metadata-only auth, named profiles, per-host mappings, T3 partial/no-route fail-closed policy/launch plan, Claude Desktop action and Qt layouts: OK')
+print('macOS v2.0: metadata-only auth, named profiles, per-host mappings, T3 partial/no-route fail-closed policy/launch plan, Claude Desktop action and Qt layouts: OK')

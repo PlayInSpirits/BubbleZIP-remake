@@ -5,7 +5,7 @@ import re
 import shlex
 import sys
 
-NAMES = {'zcode': ('zcode',), 'zcodecli': ('zcode-cli','zcode-windows-x64'),
+NAMES = {
          'chatgpt': ('chatgpt', 'chat gpt'), 'claude': ('claude-desktop','claude'),
          'antigravity': ('antigravity',), 'herdr': ('herdr-app','herdr app'),
          'herdrcli': ('herdr',), 't3': ('t3-code','t3code','t3 code','t3')}
@@ -120,7 +120,7 @@ def discover(profile, cli=False, extra=()):
         if folder in roots or folder.parent in roots:
             for file in entries(folder):
                 title = file.name.casefold()
-                if not cli and profile not in ('herdrcli','zcodecli') and title.startswith(names) and title.endswith('.appimage'):
+                if not cli and profile not in ('herdrcli',) and title.startswith(names) and title.endswith('.appimage'):
                     add(file)
                 if title in names or (win and file.stem.casefold() in names):
                     add(file)

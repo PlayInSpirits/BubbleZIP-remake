@@ -32,14 +32,9 @@ if name=='t3':
     from agent_route import BIN
     env=prepare(env,home,BIN)
     args+=['--user-data-dir='+str(home/'app'),'--disable-quic']
-elif base in ('claude','herdrcli','zcodecli') and not desktop:
+elif base in ('claude','herdrcli') and not desktop:
     flags=subprocess.CREATE_NEW_CONSOLE
     if base=='herdrcli':args.extend(['--session','bubblezip'])
-    if base=='zcodecli' and exe.lower().endswith('.cjs'):
-        import shutil
-        node=shutil.which('node.exe')
-        if not node:sys.exit('Node.js is required for zcode.cjs')
-        args=node_args(node,exe)
 elif base=='herdr':
     env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(home/'config'),HERDR_APP_NO_UPDATE='1')
 else:args+=['--proxy-server='+url,'--disable-quic','--lang='+lang,'--user-data-dir='+str(home/'app'),

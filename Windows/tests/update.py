@@ -8,7 +8,7 @@ def test():
     buf=io.BytesIO()
     with ZipFile(buf,'w') as z:z.writestr(u.FILE,b'test payload')
     data=buf.getvalue()
-    tag='v1.10'
+    tag='v2.1'
     name=f'BubbleZIP-remake-{tag}-{u.PLATFORM}.zip'
     a=dict(name=name,browser_download_url=f'https://github.com/{u.REPO}/releases/download/{tag}/{name}',digest='sha256:'+hashlib.sha256(data).hexdigest(),size=len(data))
     release=dict(tag_name=tag,assets=[a])

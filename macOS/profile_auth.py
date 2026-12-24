@@ -18,7 +18,7 @@ SENSITIVE = ('OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_API_BASE','CODEX_API_KEY
 
 def client_state(profile,home=None):
     import re
-    if not re.fullmatch(r'(?:chatgpt|claude|antigravity)(?:-[a-f0-9]{16})?|herdr|herdrcli|zcode|zcodecli|t3',profile):raise ValueError('Неизвестный каталог клиента.')
+    if not re.fullmatch(r'(?:chatgpt|claude|antigravity)(?:-[a-f0-9]{16})?|herdr|herdrcli|t3',profile):raise ValueError('Неизвестный каталог клиента.')
     root=private_directory(Path(home or Path.home())/'Library/Application Support/BubbleZipClient')
     # Earlier installations may have created this integration-owned directory with a looser umask.
     if root.stat().st_mode&0o077:root.chmod(0o700)

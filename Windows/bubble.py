@@ -2,6 +2,7 @@
 import http.client, http.server, ipaddress, select, socket, ssl, struct, subprocess, sys, time
 from urllib.parse import urlsplit
 from settings import *
+from profile_catalog import running
 from connection import adapter, DEFAULT_DOH
 
 python=ROOT/'runtime/python.exe'
@@ -14,16 +15,6 @@ def current(name):
             rev=revision(name)
             return bool(rev and b'200 BubbleZip '+rev.hex().encode() in s.makefile('rb').readline(200))
     except OSError:return False
-
-def running(name):
-    if not (DATA/name).is_dir():return False
-    from PyQt6.QtCore import QLockFile
-    lock=QLockFile(str(DATA/name/'client.lock'))
-    lock.setStaleLockTime(0)
-    if lock.tryLock(0):
-        lock.unlock()
-        return False
-    return True
 
 def ensure(name):
     for i in range(70):

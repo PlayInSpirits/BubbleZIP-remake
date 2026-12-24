@@ -12,26 +12,21 @@ def executable(profile=None,*,discover=False):
     saved=None if discover else read(profile_paths(selected)[0]).get('client')
     if not discover and selected!=name and not saved:raise FileNotFoundError('Укажите отдельный исполняемый файл дополнительного профиля.')
     if saved:paths=[Path(saved)]
-    elif name in ('herdrcli','zcodecli'):
-        cmd='herdr' if name=='herdrcli' else 'zcode-cli'
+    elif name in ('herdrcli',):
+        cmd="herdr"
         paths=[HOME/'.local/bin'/cmd,Path('/opt/homebrew/bin')/cmd,Path('/usr/local/bin')/cmd]
         if shutil.which(cmd):paths.append(Path(shutil.which(cmd)))
-        if name=='zcodecli':
-            import platform
-            for cmd in ('zcode-darwin-'+('arm64' if platform.machine()=='arm64' else 'x64'), 'zcode'):
-                paths.extend([HOME/'.local/bin'/cmd,Path('/opt/homebrew/bin')/cmd,Path('/usr/local/bin')/cmd])
-                if shutil.which(cmd):paths.append(Path(shutil.which(cmd)))
     elif name=='claude':
         paths=[HOME/'.local/bin/claude',Path('/opt/homebrew/bin/claude'),Path('/usr/local/bin/claude')]
         if shutil.which('claude'):paths.append(Path(shutil.which('claude')))
     else:
-        app={'antigravity':'Antigravity.app','chatgpt':'ChatGPT.app','herdr':'Herdr.app','zcode':'ZCode.app'}[name]
+        app={'antigravity':'Antigravity.app','chatgpt':'ChatGPT.app','herdr':'Herdr.app'}[name]
         paths=[Path('/Applications')/app,HOME/'Applications'/app]
     for p in paths:
         if p.suffix=='.app' and (p/'Contents/Info.plist').is_file():
             info=plistlib.loads((p/'Contents/Info.plist').read_bytes())
             p=p/'Contents/MacOS'/Path(info['CFBundleExecutable']).name
-        if p.is_file() and p.is_absolute() and (os.access(p,os.X_OK) or (name=='zcodecli' and p.suffix=='.cjs' and os.access(p,os.R_OK))):
+        if p.is_file() and p.is_absolute() and (os.access(p,os.X_OK)):
             if name=='claude' and valid_desktop(p):continue
             return p
     raise FileNotFoundError('Укажите путь к приложению или исполняемому файлу.')

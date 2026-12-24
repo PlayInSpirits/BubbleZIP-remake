@@ -18,7 +18,7 @@ if __name__=='__main__':os.environ.pop('BUBBLE_PROFILE',None)
 from settings import DATA, HOME, PROFILES, ROOT, read, profile_port, profile_paths, profile_kind
 from profile_catalog import selection, syntax_kind, KINDS, FIRST, LAST
 
-HOSTS = ('zcode', 'zcodecli', 'herdr', 'herdrcli', 't3')
+HOSTS = ('herdr', 'herdrcli', 't3')
 AGENTS = {'claude':'claude', 'codex':'chatgpt', 'agy':'antigravity'}
 BIN = ROOT/'agent-bin'
 

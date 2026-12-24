@@ -9,16 +9,19 @@ import diagnostics as log, updater, settings
 from PyQt6.QtWidgets import QApplication,QPushButton
 from PyQt6.QtCore import QTimer
 app=QApplication([])
-rows=b'"ChatGPT.exe","418","Console","1","12 K"\n"other.exe","7","Console","1","9 K"\n"T3Code.exe","51","Console","1","9 K"'
-import codecs
-codecs.register(lambda name: codecs.lookup('utf-8') if name=='mbcs' else None)
-with patch.object(updater,'WIN',True),patch.object(settings,'profile_ports',return_value={}),patch.object(subprocess,'check_output') as listing:
-    listing.return_value=rows
-    assert updater.blockers()==['ChatGPT.exe (PID 418)','T3Code.exe (PID 51)']
-    listing.return_value=b''
-    assert 'tasklist' in updater.blockers()[0] and updater.busy()
-    listing.side_effect=subprocess.TimeoutExpired('tasklist',15)
-    assert 'получить список' in updater.blockers()[0]
+from PyQt6.QtCore import QLockFile
+with patch.object(updater,'WIN',True), patch.object(subprocess,'check_output') as listing:
+    listing.return_value=b'"ChatGPT.exe","418","Console","1","12 K"'
+    assert not updater.busy()
+    listing.assert_not_called()
+    for profile in ('chatgpt','t3','herdr'):
+        folder=settings.DATA/profile
+        folder.mkdir(parents=True,exist_ok=True)
+        lock=QLockFile(str(folder/'client.lock'))
+        assert lock.tryLock(0)
+        assert updater.busy() and updater.active_profiles()==[profile]
+        lock.unlock()
+        assert not updater.busy()
 j=log.Journal('panel','1.9')
 j.add('Ошибка '+('текст '*1500))
 j.add('socks5://foo:secret@localhost:1080 https://test/secret vless://secret@server:443')
@@ -44,7 +47,7 @@ with patch.object(log,'__file__',str(Path(tmp.name)/'diagnostics.py')),patch.obj
     assert log.setup(['error-2','--quiet'])==1 and not show.called
     Path(tmp.name,'setup.py').write_text("print('OK')")
     assert log.setup(['existing'])==0 and not show.called
-print('OK: process list, empty, timeout, redaction, full clipboard, error, quiet and success')
+print('OK: profile locks, external clients, redaction, full clipboard, error, quiet and success')
 import gui
 from PyQt6.QtGui import QIcon
 from unittest.mock import Mock

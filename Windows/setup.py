@@ -21,22 +21,17 @@ def halt():
         raise RuntimeError('Stop BubbleZipEngine in services.msc and try again.')
 def preflight():
     import updater
-    from settings import profile_ports
-    from bubble import running
     if '--update' in sys.argv:
         if not updater.updating():raise RuntimeError('Update guard is not held')
         lease=None
     else:
         lease=updater.lease(True)
     try:
-        problems=updater.blockers()
-        for item in problems:print('Блокировка: '+item)
-        locked=[name for name in (*profile_ports(),'t3') if running(name)]
-        for name in locked:print('Занят профиль BubbleZip: '+name)
+        locked = updater.active_profiles()
+        if locked:
+            raise RuntimeError('Закройте сеансы BubbleZip и повторите установку. Заняты профили ' + ', '.join(locked))
         if not lease and '--update' not in sys.argv:
             raise RuntimeError('Не удалось получить исключительный доступ к BubbleZip. Проверьте запущенные сеансы и обновления.')
-        if problems or locked:
-            raise RuntimeError('Устраните указанные выше блокировки и повторите установку.')
     except Exception:
         if lease:lease.close()
         raise
@@ -54,7 +49,7 @@ def main():
     if not all((SB/f).is_file() for f in ('SbieIni.exe','Start.exe')):
         raise RuntimeError('Install Sandboxie Plus in Program Files first.')
     if ROOT==base:raise RuntimeError('Run from a separate extracted folder.')
-    print('BubbleZip: one user / PC. Close the panel and all Bubble clients.')
+    print('BubbleZip: one user / PC. Закройте только панель и сеансы BubbleZip.')
     print('Installs an automatic LocalService service, enables Sandboxie WFP globally')
     print('and sets rules for managed base, named agent and T3 local boxes.')
     print('The current Windows user will manage profiles. Existing profiles are kept.')

@@ -115,7 +115,7 @@ def main():
         for row in routes.values():ensure(row['profile'])
         jail=['/usr/bin/sandbox-exec','-p',policy(PROFILE,routes=routes,accounts=(cfg.get('codex_home',''),))]
         preflight=[profile_route(PROFILE,cfg)]
-        # T3 separately uses 3 agents. Herdr/ZCode has own route plus up to 3 configured agents.
+        # T3 separately uses 3 agents. Herdr has own route plus up to 3 configured agents.
         preflight.extend({'port':r['port'],'country':r['country'],'token':r['token']} for r in routes.values())
         check=run_preflight(jail,preflight)
         if mode=='check':return check
@@ -151,11 +151,6 @@ def main():
                 if key.startswith(('HERDR_','HC_')):env.pop(key,None)
             env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(client_root/'config'),HERDR_APP_NO_UPDATE='1')
         if PROFILE=='herdrcli':args.extend(['--session','bubblezip'])
-        if PROFILE=='zcodecli' and exe.suffix=='.cjs':
-            import shutil
-            node=shutil.which('node') or next((p for p in ('/opt/homebrew/bin/node','/usr/local/bin/node') if os.access(p,os.X_OK)),None)
-            if not node:raise ValueError('Для запуска zcode.cjs нужен Node.js.')
-            args=node_args(node,exe,jail)
         if desktop or (base not in TERMINALS and PROFILE!='herdr'):
             folder=private_directory(client_root/('desktop-app' if desktop else 'app'))
             args+=['--lang='+cfg['language'],'--proxy-server='+url,'--disable-quic','--user-data-dir='+str(folder)]

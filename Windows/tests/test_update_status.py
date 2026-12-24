@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as d:
     with io.BytesIO() as buf:
         with ZipFile(buf,'w') as z:z.writestr(u.FILE,b'x'*1500000)
         data=buf.getvalue()
-    tag='v1.10';name=f'BubbleZIP-remake-{tag}-{u.PLATFORM}.zip'
+    tag='v2.1';name=f'BubbleZIP-remake-{tag}-{u.PLATFORM}.zip'
     release={'tag_name':tag,'assets':[{'name':name,'browser_download_url':f'https://github.com/{u.REPO}/releases/download/{tag}/{name}',
                'digest':'sha256:'+hashlib.sha256(data).hexdigest(),'size':len(data)}]}
     original=u.publish;rows=[]

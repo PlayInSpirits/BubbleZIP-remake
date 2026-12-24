@@ -20,11 +20,7 @@ with tempfile.TemporaryDirectory() as d:
         assert s.shortcut_icon(profile)==icons/(expected+'.ico')
     assert s.shortcut_icon(named)==icons/'chatgpt.ico'
     assert s.shortcut_icon('claude',desktop=True)==icons/'claude.ico'
-    s.executable=lambda p:root/'legacy.exe'
-    assert s.shortcut_icon('zcode')==root/'legacy.exe'
-    def missing(p):raise FileNotFoundError
-    s.executable=missing
-    assert s.shortcut_icon('zcodecli')==s.ROOT/'runtime/pythonw.exe'
+    assert "zcode" not in settings.PROFILES and "zcodecli" not in profile_catalog.HOSTS
     s.programs=lambda:folder
     # Fake the COM load/set/save operations, inspect serialised shell link fields.
     @contextlib.contextmanager

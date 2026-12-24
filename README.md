@@ -1,6 +1,6 @@
-# BubbleZIP 1.9
+# BubbleZIP 2.0
 
-**[Скачать BubbleZip 1.9 для Linux, Windows и macOS](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.9)**
+**[Скачать BubbleZip 2.0 для Linux, Windows и macOS](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v2.0)**
 
 | ОС | Установщик | Исходники |
 |---|---|---|

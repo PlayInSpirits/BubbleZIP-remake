@@ -375,7 +375,7 @@ class Panel(QWidget):
         if QMessageBox.question(self,'Правила Sandboxie','Обновить правила управляемых BubbleZip sandbox? Закройте все Bubble-клиенты; Windows запросит администратора.')==QMessageBox.StandardButton.Yes:self.start('rules')
 
     def pick_file(self,field):
-        title='Выберите файл агента для Herdr и ZCode' if field is self.agentcli else 'Выберите приложение'
+        title='Выберите файл агента для Herdr' if field is self.agentcli else 'Выберите приложение'
         path,_=QFileDialog.getOpenFileName(self,title,field.text() or os.path.expanduser('~'))
         if path:
             field.setText(path)
@@ -462,7 +462,7 @@ class Panel(QWidget):
             self.hint.setText('Выберите отдельные профили агентов. T3 не имеет собственного прокси; доступ только к выбранным брокерам.' if local else 'Выберите агента выше. Встроенные запросы идут через профиль приложения.')
         else:
             command={'chatgpt':'codex','antigravity':'agy','claude':'claude code'}[self.profile_type]
-            self.hint.setText('Herdr, ZCode и T3 через Bubble используют этот профиль '+command+', если выбран и настроен.')
+            self.hint.setText('Herdr и T3 через Bubble используют этот профиль '+command+', если выбран и настроен.')
         self.state,self.unit=profile_paths(self.profile)
         self.secret=self.state/'proxy'
         self.base=read(self.state)
@@ -489,7 +489,6 @@ class Panel(QWidget):
         self.russian.setVisible(index==0)
         self.proxy.setPlaceholderText('SOCKS5, HTTP(S), vless:// или HTTPS-подписка')
         self.client.setPlaceholderText('Выбор или автопоиск пути')
-        self.client.setToolTip('Путь к отдельному ZCode CLI или zcode.cjs' if self.profile=='zcodecli' else self.client.text())
         self.launchbtn.setText('Открыть '+KINDS.get(self.profile_type,self.selector.currentText())+(' CLI' if self.profile_type=='claude' else ''))
         self.refresh()
         self.message('Изменения не сохранены.' if self.dirty() else
@@ -568,10 +567,8 @@ class Panel(QWidget):
             if self.profile_type=='claude' and path and valid_desktop(path):raise ValueError('Выберите CLI Claude, а не Desktop.')
             if self.profile_type=='claude' and cfg.get('desktop_client') and not valid_desktop(cfg['desktop_client'],path):
                 raise ValueError('Укажите отдельный исполняемый файл Claude Desktop, не Claude CLI.')
-            if self.profile=='zcodecli' and path and path.lower().replace(chr(92),'/').endswith('/resources/glm/zcode.cjs'):
-                raise ValueError('Нужен отдельный ZCode CLI. Встроенный модуль ZCode не содержит терминальный интерфейс.')
-            if path and not (os.path.isabs(path) and os.path.isfile(path) and (path.lower().endswith('.exe') or (self.profile=='zcodecli' and path.lower().endswith('.cjs')))):
-                raise ValueError('Укажите путь к EXE или к zcode.cjs для ZCode CLI.')
+            if path and not (os.path.isabs(path) and os.path.isfile(path) and path.lower().endswith('.exe')):
+                raise ValueError('Укажите путь к EXE.')
             line=self.picker.line()
             if self.picker.items and not line:
                 raise ValueError('Выберите сервер из списка.')

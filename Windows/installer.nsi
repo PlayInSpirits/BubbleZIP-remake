@@ -1,6 +1,6 @@
 Unicode true
 RequestExecutionLevel admin
-Name "BubbleZip 1.91 • Windows x64"
+Name "BubbleZip 2.0 • Windows x64"
 OutFile "../BubbleZip-Setup-Windows.exe"
 SetCompressor zlib
 ShowInstDetails show
@@ -10,7 +10,7 @@ ShowInstDetails show
 !include "Sections.nsh"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Установка BubbleZip"
-!define MUI_WELCOMEPAGE_TEXT "Мастер установит панель и фоновую службу Bubble. Если Sandboxie Plus не установлен, мастер добавит его вместе с драйвером. Будет включена фильтрация WFP для Sandboxie и настроены правила стандартных и дополнительных профилей и локальной оболочки T3.$\r$\n$\r$\nЗакройте панель и клиенты перед обновлением. Сохранённые профили остаются на компьютере. После установки перезагрузите Windows.$\r$\n$\r$\nТестовая версия. Защита от утечек на Windows не подтверждена."
+!define MUI_WELCOMEPAGE_TEXT "Мастер установит панель и фоновую службу Bubble. Если Sandboxie Plus не установлен, мастер добавит его вместе с драйвером. Будет включена фильтрация WFP для Sandboxie и настроены правила стандартных и дополнительных профилей и локальной оболочки T3.$\r$\n$\r$\nЗакройте панель BubbleZip и приложения, запущенные через неё или ярлыки Bubble. Остальные приложения можно оставить открытыми. Сохранённые профили остаются на компьютере. После установки перезагрузите Windows.$\r$\n$\r$\nТестовая версия. Защита от утечек на Windows не подтверждена."
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Прямой доступ позволит приложениям и их агентам редактировать и удалять реальные файлы. Сетевые ограничения останутся включены."
 !insertmacro MUI_PAGE_COMPONENTS

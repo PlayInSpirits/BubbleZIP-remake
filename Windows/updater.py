@@ -1,10 +1,10 @@
 """GitHub release updater. Shared launch leases, exclusive installation lease."""
-import contextlib, csv, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.91'
+VERSION='v2.0'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'
@@ -74,27 +74,10 @@ def read_status():
     except (OSError,ValueError,TypeError,KeyError):return {}
 
 def busy():
-    return bool(blockers())
-
-def blockers():
-    names={'t3code','t3 code','t3','antigravity','claude','chatgpt','claude-code','claude-desktop','zcode','herdr','herdr-app','herdr-core','zcode-cli'}
-    from settings import profile_ports
-    for d in (['profiles/'+p for p in (*profile_ports(),'t3')] if WIN else []):
-        path=BASE/d/'settings.json'
-        if path.exists():
-            cfg=json.loads(path.read_text())
-            for k in ('client','desktop_client','agent_cli'):
-                if cfg.get(k):names.add(Path(cfg[k]).stem.lower())
     if WIN:
-        try:
-            listing=subprocess.check_output(['tasklist.exe','/NH','/FO','CSV'],timeout=15,creationflags=HIDDEN)
-        except (OSError,subprocess.SubprocessError) as error:
-            return ['Не удалось получить список процессов Windows: '+str(error)]
-        rows=[r for r in csv.reader(listing.decode('mbcs',errors='replace').splitlines())
-              if len(r)>=5 and r[1].isdigit()]
-        if not rows:return ['Windows не вернула читаемый список процессов. Проверьте tasklist.exe.']
-        return [f'{r[0]} (PID {r[1]})' for r in rows if Path(r[0]).stem.lower() in names]
-    for d in ('bubblezip','bubblezip-chatgpt','bubblezip-zcode','bubblezip-herdr','bubblezip-zcodecli','bubblezip-herdrcli','bubblezip-claude','antigravity-bubble'):
+        return bool(active_profiles())
+    names={'t3code','t3 code','t3','antigravity','claude','chatgpt','claude-code','claude-desktop','herdr','herdr-app','herdr-core'}
+    for d in ('bubblezip','bubblezip-chatgpt','bubblezip-herdr','bubblezip-herdrcli','bubblezip-claude','antigravity-bubble'):
         path=BASE.parent/d/'settings.json'
         if path.exists():
             client=json.loads(path.read_text()).get('client')
@@ -106,6 +89,11 @@ def blockers():
             if Path(os.readlink(p/'exe')).name.lower() in names:return True
         except (FileNotFoundError,PermissionError,ProcessLookupError):continue
     return False
+
+def active_profiles():
+    from settings import profile_ports
+    from profile_catalog import running
+    return [name for name in (*profile_ports(), 't3') if running(name)]
 
 def version(tag):
     if tag=='v1.91':tag='v1.9.1'

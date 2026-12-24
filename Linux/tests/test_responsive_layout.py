@@ -98,8 +98,8 @@ class ResponsiveLayout(unittest.TestCase):
 
     def test_version_title(self):
         import updater
-        self.assertEqual(updater.VERSION,'v1.9')
-        self.assertEqual(self.panel.windowTitle(),'BubbleZip v1.9')
+        self.assertEqual(updater.VERSION,'v2.0')
+        self.assertEqual(self.panel.windowTitle(),'BubbleZip v2.0')
 
     def test_resize_preserves_input(self):
         p=self.panel;self.select('ChatGPT');p.client.setText('/test/длинный путь/codex');p.agentcli.setText('/test/codex-cli')

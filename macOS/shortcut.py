@@ -2,7 +2,7 @@ import os,shlex,sys,plistlib,shutil
 from settings import HOME,ROOT,profile_kind,profile_ports
 from profile_catalog import label as profile_label
 from installation import executable,desktop_executable
-NAMES={'panel':'BubbleZip','t3':'T3 Code Bubble','herdr':'Herdr App Bubble','herdrcli':'Herdr TUI Bubble','zcodecli':'ZCode CLI Bubble','zcode':'ZCode Bubble','claude':'Claude Code Bubble','chatgpt':'ChatGPT Bubble','antigravity':'Antigravity Bubble'}
+NAMES={'panel':'BubbleZip','t3':'T3 Code Bubble','herdr':'Herdr App Bubble','herdrcli':'Herdr TUI Bubble','claude':'Claude Code Bubble','chatgpt':'ChatGPT Bubble','antigravity':'Antigravity Bubble'}
 
 def sync(name='panel',country='',*,desktop=False):
     base='panel' if name=='panel' else profile_kind(name)
@@ -27,7 +27,7 @@ def sync(name='panel',country='',*,desktop=False):
         dest.parent.mkdir(exist_ok=True)
         shutil.copyfile(icon,dest)
         info['CFBundleIconFile']='app.icns'
-    elif desktop or base not in ('panel','claude','herdrcli','zcodecli','t3'):
+    elif desktop or base not in ('panel','claude','herdrcli','t3'):
         try:
             icon=next(((desktop_executable(profile=name) if desktop else executable(name)).parent.parent/'Resources').glob('*.icns'))
             dest=path/'Contents/Resources/app.icns'

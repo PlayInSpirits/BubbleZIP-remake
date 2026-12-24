@@ -13,11 +13,11 @@ from PyQt6.QtTest import QTest
 import installation,settings
 from updater import VERSION
 app=QApplication(['portable GUI tests']);gui.icon=QIcon(str(gui.ROOT/'icon.svg'))
-assert VERSION=='v1.91'
+assert VERSION=='v2.0'
 with patch.object(gui,'current',return_value=False):
     p=gui.Panel()
     p.timer.stop();p.show();app.processEvents()
-    assert p.windowTitle()=='BubbleZip v1.91'
+    assert p.windowTitle()=='BubbleZip v2.0'
     from profile_catalog import add
     for key in ('chatgpt','claude','antigravity'):
         name='Длинный дополнительный профиль '+key+' 1234567890'

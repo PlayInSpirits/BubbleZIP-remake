@@ -2,13 +2,24 @@
 import json,re,secrets,os,tempfile
 from pathlib import Path
 KINDS={'chatgpt':'ChatGPT','claude':'Claude Code','antigravity':'Antigravity'}
-HOSTS=('herdr','herdrcli','zcode','zcodecli','t3')
+HOSTS=('herdr','herdrcli','t3')
 ID=re.compile(r'(chatgpt|claude|antigravity)-[a-f0-9]{16}\Z')
 FIRST,LAST=37468,37531
 
 def data():
     from settings import DATA
     safe_path(DATA.parent);return safe_path(DATA)
+
+def running(name):
+    folder=safe_path(data()/name)
+    if not folder.is_dir():return False
+    from PyQt6.QtCore import QLockFile
+    lock=QLockFile(str(folder/'client.lock'))
+    lock.setStaleLockTime(0)
+    if lock.tryLock(0):
+        lock.unlock()
+        return False
+    return True
 
 def safe_path(p):
     import stat
@@ -35,7 +46,7 @@ def _load():
     raw=json.loads(path.read_text(encoding='utf8'))
     if not isinstance(raw,dict) or len(raw)>LAST-FIRST+1:raise ValueError('Неверный каталог профилей.')
     used=set()
-    labels={x.casefold() for x in (*KINDS.values(),'Herdr App','Herdr TUI','ZCode','ZCode CLI','T3 Code')}
+    labels={x.casefold() for x in (*KINDS.values(),'Herdr App','Herdr TUI','T3 Code')}
     for key,row in raw.items():
         if not ID.fullmatch(key) or not isinstance(row,dict) or set(row)!={'label','port'}:raise ValueError('Неверный каталог профилей.')
         label,port=row['label'],row['port']

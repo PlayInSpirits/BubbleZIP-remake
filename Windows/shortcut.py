@@ -7,7 +7,7 @@ from pathlib import Path
 from settings import ROOT
 from installation import executable,desktop_executable
 
-NAMES={'t3':'T3 Code','antigravity':'Antigravity','claude':'Claude Code','chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI'}
+NAMES={'t3':'T3 Code','antigravity':'Antigravity','claude':'Claude Code','chatgpt':'ChatGPT','herdr':'Herdr App','herdrcli':'Herdr TUI'}
 P=c.c_void_p
 S=c.c_wchar_p
 

@@ -7,10 +7,10 @@ from ipaddress import IPv4Address
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
 CLIENTS = {'antigravity':'Antigravity', 'claude':'Claude Code', 'chatgpt':'ChatGPT',
-           'zcode':'ZCode', 'zcodecli':'ZCode CLI', 'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
-TERMINALS = ('claude','zcodecli','herdrcli')
+           'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
+TERMINALS = ('claude','herdrcli')
 PROFILE=os.environ.get('BUBBLE_PROFILE','antigravity')
-PROFILES={'antigravity':37461,'claude':37462,'chatgpt':37463,'zcode':37464,'herdr':37465,'herdrcli':37466,'zcodecli':37467}
+PROFILES={'antigravity':37461,'claude':37462,'chatgpt':37463,'herdr':37465,'herdrcli':37466}
 DATA=Path(os.environ.get('PROGRAMDATA',HOME))/'BubbleZip'/'profiles'
 def profile_ports():
     from profile_catalog import ports
