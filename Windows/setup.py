@@ -88,6 +88,7 @@ $link.Save()
 """)
     time.sleep(2)
     if b'RUNNING' not in query().stdout:raise RuntimeError('Check BubbleZipEngine in services.msc')
+    run(py,'-B',base/'shortcut.py','--refresh-icons')
     print('Installed. Restart Windows for WFP, then open BubbleZip from Start.')
 if __name__=='__main__':
     try:main()

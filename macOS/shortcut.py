@@ -20,7 +20,14 @@ def sync(name='panel',country='',*,desktop=False):
     mac=path/'Contents/MacOS'
     mac.mkdir(parents=True,exist_ok=True)
     info=dict(CFBundleName=label,CFBundleIdentifier=ident,CFBundleExecutable='start',CFBundlePackageType='APPL',LSUIElement=True)
-    if desktop or base not in ('panel','claude','herdrcli','zcodecli','t3'):
+    mapped='herdr' if base=='herdrcli' else base
+    icon=ROOT/'icons'/f'{mapped}.icns'
+    if mapped in ('t3','herdr','chatgpt','claude','antigravity') and icon.is_file():
+        dest=path/'Contents/Resources/app.icns'
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(icon,dest)
+        info['CFBundleIconFile']='app.icns'
+    elif desktop or base not in ('panel','claude','herdrcli','zcodecli','t3'):
         try:
             icon=next(((desktop_executable(profile=name) if desktop else executable(name)).parent.parent/'Resources').glob('*.icns'))
             dest=path/'Contents/Resources/app.icns'

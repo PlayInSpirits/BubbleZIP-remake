@@ -33,6 +33,9 @@ for name in 'agent_route.py profile_catalog.py codex_accounts.py platform_discov
     shutil.copyfile(name,app/name)
 shutil.copyfile('../Linux/BubbleZip/app/subscriptions.py',app/'subscriptions.py')
 shutil.copyfile('../Linux/BubbleZip/app/discovery.py',app/'discovery.py')
+(app/'icons').mkdir()
+for name in ('t3','herdr','chatgpt','claude','antigravity'):
+    shutil.copyfile(Path('icons')/(name+'.ico'),app/'icons'/(name+'.ico'))
 shutil.copytree('runtime',app/'runtime',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.lock'))
 files=sorted(p for p in app.rglob('*') if p.is_file())
 (app/'files.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.relative_to(app).as_posix()+'\n' for p in files),encoding='utf8')

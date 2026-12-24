@@ -36,16 +36,25 @@ def write_link(path, text, *, desktop=False):
         os.fchmod(out.fileno(),0o700 if desktop else 0o644)
     os.replace(out.name,path)
 
+def shortcut_icon(stem):
+    name=stem.removesuffix('-desktop')
+    try: base=profile_kind(name)
+    except ValueError: base=name
+    if base=='herdrcli':base='herdr'
+    icon=ROOT/'icons'/f'{base}.png'
+    return icon if base in ('t3','herdr','chatgpt','claude','antigravity') and icon.is_file() else ROOT/'icon.svg'
+
+
 def add_shortcut(stem,label,entry,args=(),mirror=False):
     apps=HOME/'.local/share/applications'
     apps.mkdir(parents=True,exist_ok=True)
     name='bubblezip-'+stem+'.desktop'
     text='\n'.join(['[Desktop Entry]','Type=Application','Name='+label,
         'Exec=/usr/bin/python3 -E -s -B '+quote_exec(entry)+''.join(' '+quote_exec(a) for a in args),
-        'Icon='+str(ROOT/'icon.svg'),'Terminal=false','Categories=Development;Network;',
+        'Icon='+str(shortcut_icon(stem)),'Terminal=false','Categories=Development;Network;',
         'X-BubbleZip-Managed=true',''])
     write_link(apps/name,text)
-    if mirror and (desk:=desktop_dir()) is not None:
+    if (desk:=desktop_dir()) is not None and (mirror or (desk/name).is_file()):
         write_link(desk/name,text,desktop=True)
 
 def saved_region(profile):
@@ -88,9 +97,7 @@ def sync(refresh=False):
     validate(cfg)
     apps=HOME/'.local/share/applications'
     apps.mkdir(parents=True,exist_ok=True)
-    icon=HOME/'.local/share/icons/google-antigravity.png'
-    from localize import icon as client_icon
-    icon=client_icon() or (icon if icon.is_file() else 'google-antigravity')
+    icon=shortcut_icon('antigravity')
     command=(f'"{HOME}/Documents/Antigravity-Bubble/launch.sh"' if NATIVE else
              f'/usr/bin/python3 -B "{ROOT}/actions.py" launch antigravity')
     content=f"""[Desktop Entry]
@@ -107,6 +114,15 @@ Terminal=false
             out.write(content)
             os.fchmod(out.fileno(),0o644)
         os.replace(out.name,dest)
+    if (desk:=desktop_dir()) is not None:
+        old=desk/dest.name
+        if old.is_file() and not old.is_symlink():
+            lines=old.read_text(errors='replace').splitlines()
+            if 'Exec='+command in lines and any(line.startswith('Name=Antigravity Bubble (') for line in lines):
+                lines=[('Icon='+str(icon)) if line.startswith('Icon=') else line for line in lines]
+                with tempfile.NamedTemporaryFile('w',dir=desk,delete=False) as out:
+                    out.write('\n'.join(lines)+'\n');os.fchmod(out.fileno(),old.stat().st_mode&0o777)
+                os.replace(out.name,old)
 
 if __name__=='__main__':
     sync()

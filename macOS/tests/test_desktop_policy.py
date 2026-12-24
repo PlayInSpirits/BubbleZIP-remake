@@ -153,4 +153,4 @@ with patch.object(gui,'current',return_value=False),patch.object(gui,'running',r
     panel.go_profile('t3');assert 'Codex Singapore' in panel.routebuttons['chatgpt'][0].text()
     panel.go_profile('herdr');assert 'Codex Germany' in panel.routebuttons['chatgpt'][0].text()
     panel.hide()
-print('macOS v1.8: metadata-only auth, named profiles, per-host mappings, T3 partial/no-route fail-closed policy/launch plan, Claude Desktop action and Qt layouts: OK')
+print('macOS v1.9: metadata-only auth, named profiles, per-host mappings, T3 partial/no-route fail-closed policy/launch plan, Claude Desktop action and Qt layouts: OK')

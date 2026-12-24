@@ -53,6 +53,70 @@ def inspect(path):
         call(obj,16,[S,c.c_int,P],buf,len(buf),c.byref(index))
         return args,desc,buf.value
 
+ICON_NAMES={'t3':'t3','herdr':'herdr','herdrcli':'herdr','chatgpt':'chatgpt',
+            'claude':'claude','antigravity':'antigravity'}
+
+def shortcut_icon(profile,*,desktop=False):
+    from settings import profile_kind
+    base=profile_kind(profile)
+    if desktop and base!='claude':raise ValueError('desktop profile')
+    if base in ICON_NAMES:
+        path=ROOT/'icons'/(ICON_NAMES[base]+'.ico')
+        if not path.is_file():raise FileNotFoundError('Missing packaged shortcut icon: '+str(path))
+        return path
+    try:return desktop_executable(profile=profile) if desktop else executable(profile)
+    except FileNotFoundError:return ROOT/'runtime/pythonw.exe'
+
+def same_icon(actual,expected):
+    return os.path.normcase(os.path.normpath(actual))==os.path.normcase(os.path.normpath(str(expected)))
+
+def launch_args(profile,desktop=False):
+    return subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),
+        'launch-host' if profile=='t3' else 'launch-desktop' if desktop else 'launch',
+        profile,'--shortcut'])
+
+def refresh_icons():
+    """Update existing canonical Bubble links in this user's managed Start folder only."""
+    from settings import profile_kind
+    folder=programs()
+    if not folder.is_dir():return 0
+    count=0
+    for dest in folder.glob('*.lnk'):
+        try:
+            if not dest.is_file() or dest.is_symlink():continue
+            args,marker,old_icon=inspect(dest)
+            if not marker.startswith('BubbleZip / '):continue
+            profile=marker.removeprefix('BubbleZip / ')
+            desktop=profile.endswith(' desktop')
+            if desktop:profile=profile.removesuffix(' desktop')
+            base=profile_kind(profile)
+            if base not in ICON_NAMES or (desktop and base!='claude'):continue
+            if args!=launch_args(profile,desktop):continue
+            icon=shortcut_icon(profile,desktop=desktop)
+            if same_icon(old_icon,icon):continue
+            original=dest.read_bytes()
+            # IPersistFile.Load the owned link; change only its icon field.
+            with tempfile.TemporaryDirectory() as tmp:
+                temp=Path(tmp)/'new.lnk'
+                temp.write_bytes(original)
+                with link() as (obj,file):
+                    call(file,5,[S,w.DWORD],str(temp),0)
+                    call(obj,17,[S,c.c_int],str(icon),0)
+                    call(file,6,[S,w.BOOL],str(temp),True)
+                a,m,i=inspect(temp)
+                if (a,m)!=(args,marker) or not same_icon(i,icon):raise OSError('Shortcut icon verification failed')
+                with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
+                    staged=Path(out.name)
+                    out.write(temp.read_bytes())
+                try:
+                    if dest.read_bytes()!=original:raise OSError('Shortcut changed while refreshing')
+                    os.replace(staged,dest)
+                finally:staged.unlink(missing_ok=True)
+            count+=1
+        except (OSError,ValueError) as exc:
+            print('Skipped shortcut icon:',dest.name,str(exc))
+    return count
+
 def sync(profile,country,*,desktop=False):
     from settings import profile_kind
     from profile_catalog import label
@@ -64,10 +128,9 @@ def sync(profile,country,*,desktop=False):
         name=re.sub(r'[<>:"/\\|?*]+','_',name).strip(' .')+' '+profile.rsplit('-',1)[1][:8]
     dest=folder/f'{name} ({country}).lnk'
     target=ROOT/'runtime/pythonw.exe'
-    args=subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),'launch-host' if profile=='t3' else 'launch-desktop' if desktop else 'launch',profile,'--shortcut'])
+    args=launch_args(profile,desktop)
     marker='BubbleZip / '+profile+(' desktop' if desktop else '')
-    try:icon=desktop_executable(profile=profile) if desktop else executable(profile)
-    except FileNotFoundError:icon=target
+    icon=shortcut_icon(profile,desktop=desktop)
     with tempfile.TemporaryDirectory() as tmp:
         temp=Path(tmp)/'new.lnk'
         with link() as (obj,file):
@@ -77,7 +140,9 @@ def sync(profile,country,*,desktop=False):
             call(obj,7,[S],marker)
             call(obj,17,[S,c.c_int],str(icon),0)
             call(file,6,[S,w.BOOL],str(temp),True)
-        if inspect(temp)[:2]!=(args,marker):raise OSError('Shortcut verification failed')
+        actual_args,actual_marker,actual_icon=inspect(temp)
+        if (actual_args,actual_marker)!=(args,marker) or not same_icon(actual_icon,icon):
+            raise OSError('Shortcut verification failed (arguments, description or icon)')
         if dest.exists() and inspect(dest)[1]!=marker:raise OSError('Shortcut name conflict')
         # The menu may live on a different volume from TEMP.
         with tempfile.NamedTemporaryFile(dir=folder,delete=False) as out:
@@ -88,3 +153,10 @@ def sync(profile,country,*,desktop=False):
     for old in folder.glob(name+' (??).lnk'):
         if old!=dest and inspect(old)[1]==marker:old.unlink()
     return dest
+
+
+if __name__=='__main__':
+    import sys
+    if sys.argv[1:]==['--refresh-icons']:
+        print('Updated BubbleZip shortcut icons:',refresh_icons())
+    else:sys.exit(2)

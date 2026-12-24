@@ -1,5 +1,5 @@
 """Generate the macOS payload from the common BubbleZip Python modules."""
-import base64,hashlib,io,sys,urllib.request,zipfile
+import base64,hashlib,io,os,sys,tempfile,urllib.request,zipfile
 from pathlib import Path
 src=Path(__file__).resolve().parent
 common=src.parent/'Windows'
@@ -12,14 +12,24 @@ def module(name,changes):
     compile(text,name,'exec')
     z.writestr(name,text)
 
+# Offline builds reuse only the two pinned Xray executables from the current
+# installer. No old release binaries are needed and no code from the input
+# installer is executed or imported. Every reused binary is hashed below.
 reuse=None
+reuse_path=None
 if len(sys.argv)>1 and sys.argv[1]=='--reuse-from-installer':
-    if len(sys.argv)!=3:raise SystemExit('Usage: build.py --reuse-from-installer PREVIOUS.command')
-    previous=Path(sys.argv[2]).read_bytes()
-    if hashlib.sha256(previous).hexdigest()!='834c9934339451bc31969897c6bc7ac50c769a376857565440fb5799d38540c0':
-        raise RuntimeError('Previous installer does not match the supplied v1.6 archive.')
+    if len(sys.argv)!=3:raise SystemExit('Usage: build.py --reuse-from-installer BubbleZip-Setup-macOS.command')
+    reuse_path=Path(sys.argv[2])
+elif len(sys.argv)==1 and out.is_file():
+    reuse_path=out
+if reuse_path is not None:
+    if reuse_path.stat().st_size>128*1024*1024:raise RuntimeError('Installer exceeds expected size.')
+    previous=reuse_path.read_bytes()
     reuse=zipfile.ZipFile(io.BytesIO(base64.b64decode(previous.split(b'\n__BUBBLE_FILES__\n',1)[1])))
-    if reuse.testzip():raise RuntimeError('Previous payload CRC failed.')
+    # Only read the expected sized, digest-pinned entries; no extraction of
+    # arbitrary files or dependency on a legacy installer hash.
+    for name,size in [('xray-64',34967200),('xray-arm64-v8a',32750306)]:
+        if reuse.getinfo(name).file_size!=size:raise RuntimeError('Xray payload size mismatch.')
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
     for name in ['profile_catalog.py','route_guard.py','icon.svg','check.svg','chevron-down.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
@@ -27,6 +37,8 @@ with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
     for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py','profile_auth.py','codex_accounts.py','probe.py','sandbox_policy.py','t3_host.py']:
         compile((src/name).read_text(),name,'exec')
         z.write(src/name,name)
+    for name in ('t3','herdr','chatgpt','claude','antigravity'):
+        z.write(src/'icons'/f'{name}.icns',f'icons/{name}.icns')
     agent=(common/'agent_route.py').read_text()
     marker="if __name__=='__main__':os.environ.pop('BUBBLE_PROFILE',None)\nfrom settings import DATA, HOME, PROFILES, ROOT, read, profile_port, profile_paths, profile_kind"
     if marker not in agent:raise RuntimeError('Common agent_route import layout changed.')
@@ -78,7 +90,13 @@ if __name__=='__main__':
 """+updater[updater.index('def apply('):]
     updater=updater.replace("            if not WIN:cmd=['systemd-run','--user','--quiet','--collect',*cmd]","")
     updater=updater[:updater.index('        if not WIN:\n            cmd=')]+updater[updater.index('        try:\n            subprocess.Popen(cmd,creationflags=HIDDEN,start_new_session='):]
-    updater=updater.split("if __name__=='__main__':")[0]+"if __name__=='__main__':worker(ROOT)\n"
+    # macOS uses the system/venv Python outside the replaced app directory.
+    # Keep a copy of the status UI independent of the app being replaced.
+    old_progress="        cmd=[sys.executable,'-B',ROOT/'updater.py','--progress-window',ready]"
+    if old_progress not in updater:raise RuntimeError('Updater progress entry changed')
+    updater=updater.replace('    if not WIN:return True\n    from settings import DATA', '    from settings import DATA')
+    updater=updater.replace(old_progress,"        helper=CACHE/'update-window.py';shutil.copyfile(__file__,helper)\n        cmd=[sys.executable,'-B',helper,'--progress-window',ready]")
+    updater=updater.split("if __name__=='__main__':")[0]+"if __name__=='__main__':\n    if '--progress-window' in sys.argv:sys.exit(progress_window())\n    else:worker(ROOT)\n"
     compile(updater,'updater.py','exec')
     z.writestr('updater.py',updater)
     for arch,expected in [('64','488963e676e06f5e48547f9dd38116aaca8de4234959b4272ae8f284e658dfd0'),('arm64-v8a','233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26')]:
@@ -86,7 +104,7 @@ if __name__=='__main__':
             data=reuse.read('xray-'+arch)
             known={'64':'e0421c5877c4819f672b5bc56e553502a4e14efcc17ec88691240a5d7f52cc31',
                    'arm64-v8a':'1b2d5ebe3a4c332203db24b81a052c6d6688a7f80705090f031b7416013ee1b2'}
-            if hashlib.sha256(data).hexdigest()!=known[arch]:raise RuntimeError('Local Xray checksum mismatch')
+            if hashlib.sha256(data).hexdigest()!=known[arch]:raise RuntimeError('Pinned Xray checksum mismatch')
             z.writestr('xray-'+arch,data)
             continue
         if len(sys.argv)>1:data=(Path(sys.argv[1])/f'mac-{arch}.zip').read_bytes()
@@ -95,5 +113,11 @@ if __name__=='__main__':
             with urllib.request.urlopen(url,timeout=90) as r:data=r.read()
         if hashlib.sha256(data).hexdigest()!=expected:raise RuntimeError(arch)
         with zipfile.ZipFile(io.BytesIO(data)) as x:z.writestr('xray-'+arch,x.read('xray'))
-out.write_bytes((src/'setup.sh').read_bytes()+base64.encodebytes(buf.getvalue()))
-out.chmod(0o755)
+with tempfile.NamedTemporaryFile(dir=out.parent,delete=False) as tmp:
+    tmp_path=Path(tmp.name)
+try:
+    tmp_path.write_bytes((src/'setup.sh').read_bytes()+base64.encodebytes(buf.getvalue()))
+    tmp_path.chmod(0o755)
+    os.replace(tmp_path,out)
+finally:
+    tmp_path.unlink(missing_ok=True)

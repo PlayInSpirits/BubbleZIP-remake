@@ -1,3 +1,0 @@
-a60ae46cb9da28eb8e147acdf845e20f73d6a3e39b30643c7358deeb0a31b352  Linux/BubbleZip-Setup-Linux
-2791a64f68e83770da701fa5f4d2f037a9249aa63958faed1beeb1b14c53c72d  BubbleZip-Setup-Windows.exe
-685b3a280d1c526bf9a0118ba02541cb1562532528152d7adc07e3e5eef08af9  BubbleZip-Setup-macOS.command
