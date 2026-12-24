@@ -34,6 +34,10 @@ def sync_rules():
     if result.returncode:raise ValueError('Правила Sandboxie не обновлены. Запуск остаётся заблокирован.')
     return 'Правила Sandboxie применены; перед запуском BubbleZip ещё раз их проверит.'
 
+def save_stage(message):
+    from diagnostics import event
+    event('actions', f'{PROFILE}, PID {os.getpid()}: {message}')
+
 def main():
     mode=sys.argv[1]
     if mode=='rules':return sync_rules()
@@ -59,13 +63,17 @@ def main():
         import route_guard
         if mode=='save':
             names={PROFILE,*HOSTS} if base in KINDS else {PROFILE}
+            save_stage('Проверка блокировок профилей: '+', '.join(sorted(names)))
             save_locks=[acquire(profile_paths(name)[0]/'client.lock') for name in sorted(names)]
+            save_stage('Проверка прокси и страны выхода')
             cfg=route_guard.save()
+            save_stage('Настройки записаны. Страна выхода '+cfg['country'])
         else:cfg=read()
         route_guard.require(cfg);validate(cfg)
         if mode in ('save','appearance'):
             from shortcut import sync
             try:
+                save_stage('Обновление ярлыков')
                 sync(PROFILE,cfg['country'])
                 if base=='claude':sync(PROFILE,cfg['country'],desktop=True)
             except OSError:raise ValueError('Профиль записан. Не удалось обновить ярлык.')
@@ -73,6 +81,7 @@ def main():
             if PROFILE=='antigravity':
                 from localize import apply
                 note=apply(sys.argv[3]=='ru')
+            save_stage('Проверка локального прокси службы BubbleZipEngine')
             ensure(PROFILE)
             return 'Профиль сохранён. Примените новые правила Sandboxie перед запуском. '+note
         guarded_probe(PROFILE)
@@ -101,8 +110,14 @@ if __name__=='__main__':
         event('actions',f'{PROFILE}: {message}')
         if not shortcut:print(message)
     except (ValueError,OSError,subprocess.SubprocessError,KeyError) as e:
-        event('actions',f'{PROFILE}: {type(e).__name__}: {e}')
-        message=str(e) if isinstance(e,ValueError) else 'Ошибка запуска. Проверьте службу, путь и права.'
+        event('actions',f'{PROFILE}, PID {os.getpid()}: {type(e).__name__}: {e}')
+        if e.__cause__ or e.__context__:
+            cause=e.__cause__ or e.__context__
+            event('actions',f'Причина: {type(cause).__name__}, код Windows {getattr(cause, "winerror", None)}')
+        if isinstance(e, PermissionError):
+            message='Нет прав доступа к файлам BubbleZip. Подробности в журнале.'
+        else:
+            message=str(e) if isinstance(e,ValueError) else 'Ошибка запуска. Проверьте службу, путь и права.'
         if shortcut:
             import ctypes
             ctypes.windll.user32.MessageBoxW(None,message,'BubbleZip',0x10)

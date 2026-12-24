@@ -5,6 +5,8 @@ KINDS={'chatgpt':'ChatGPT','claude':'Claude Code','antigravity':'Antigravity'}
 HOSTS=('herdr','herdrcli','t3')
 ID=re.compile(r'(chatgpt|claude|antigravity)-[a-f0-9]{16}\Z')
 FIRST,LAST=37468,37531
+# Windows profiles inherit the restricted user and LocalService ACL from setup.
+PROFILE_MODE = 0o777 if os.name == 'nt' else 0o700
 
 def data():
     from settings import DATA
@@ -31,7 +33,7 @@ def safe_path(p):
 
 def atomic(path,data):
     safe_path(path);safe_path(path.parent)
-    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    path.parent.mkdir(mode=PROFILE_MODE,parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile('w',dir=path.parent,delete=False,encoding='utf8') as f:
         f.write(data)
     try:os.replace(f.name,path)
@@ -74,9 +76,21 @@ def profile_labels():
     return {**CLIENTS,'t3':'T3 Code',**catalog()}
 def acquire(path):
     from PyQt6.QtCore import QLockFile
-    safe_path(path);safe_path(path.parent);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    safe_path(path);safe_path(path.parent);path.parent.mkdir(mode=PROFILE_MODE,parents=True,exist_ok=True)
     lock=QLockFile(str(path));lock.setStaleLockTime(0)
-    if not lock.tryLock(0):raise ValueError('Закройте активный сеанс BubbleZip.')
+    if not lock.tryLock(300):
+        if os.name == 'nt':
+            from diagnostics import event
+            ok, pid, _, app = lock.getLockInfo()
+            owner = f'{Path(app).name}, PID {pid}' if ok else 'владелец неизвестен'
+            event('actions', f'{path.parent.name}/{path.name}: {lock.error().name}, {owner}')
+        if lock.error() == QLockFile.LockError.PermissionError:
+            raise ValueError(f'Нет прав на запись в {path.parent}. Повторите установку BubbleZip под своей учётной записью.')
+        if lock.error() != QLockFile.LockError.LockFailedError:
+            raise ValueError(f'Ошибка блокировки {path} ({lock.error().name}).')
+        if path.name == 'client.lock':
+            raise ValueError(f'Занят профиль {label(path.parent.name)}. Закройте его сеанс в BubbleZip и повторите сохранение.')
+        raise ValueError('Каталог профилей занят. Повторите попытку.')
     return lock
 def add(base,name):
     if base not in KINDS or not valid_label(name):raise ValueError('Укажите тип и название профиля.')
@@ -87,7 +101,7 @@ def add(base,name):
         port=next((x for x in range(FIRST,LAST+1) if x not in {v['port'] for v in values.values()}),None)
         if port is None:raise ValueError('Достигнут лимит профилей.')
         key=base+'-'+secrets.token_hex(8)
-        (data()/key).mkdir(mode=0o700)
+        (data()/key).mkdir(mode=PROFILE_MODE)
         atomic(data()/'profile-catalog.json',json.dumps({**values,key:{'label':name,'port':port}},ensure_ascii=False))
         return key
     finally:lock.unlock()

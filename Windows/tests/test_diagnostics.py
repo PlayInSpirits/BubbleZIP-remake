@@ -22,6 +22,19 @@ with patch.object(updater,'WIN',True), patch.object(subprocess,'check_output') a
         assert updater.busy() and updater.active_profiles()==[profile]
         lock.unlock()
         assert not updater.busy()
+with patch.object(log,'process_list',return_value={123:'Claude.exe', 42:'Claude.exe', 99:'Other.exe', os.getpid():'python.exe'}):
+    view=log.snapshot()
+    assert 'claude.exe — 2 шт., PID 42, 123' in view and 'Other.exe' not in view
+    assert 'не обнаружены' in view
+    lock=QLockFile(str(settings.DATA/'chatgpt'/'client.lock'))
+    assert lock.tryLock(0)
+    view=log.snapshot()
+    assert 'chatgpt:' in view and f'PID {os.getpid()}' in view and 'python.exe' in view
+    assert not QLockFile(str(settings.DATA/'chatgpt'/'client.lock')).tryLock(0)
+    lock.unlock()
+with patch.object(log,'process_list',side_effect=PermissionError('Отказано в доступе')):
+    assert 'Отказано в доступе' in log.snapshot()
+assert log.redact('2026-12-24 19:37:15  PID 42')=='2026-12-24 19:37:15  PID 42'
 j=log.Journal('panel','1.9')
 j.add('Ошибка '+('текст '*1500))
 j.add('socks5://foo:secret@localhost:1080 https://test/secret vless://secret@server:443')

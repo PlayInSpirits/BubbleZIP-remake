@@ -1,5 +1,7 @@
 """Windows setup and panel diagnostics. Never record CLI arguments or profile data."""
+import csv
 import ctypes
+import json
 import datetime
 import os
 from pathlib import Path
@@ -12,10 +14,82 @@ import traceback
 
 def redact(text):
     text = re.sub(r'(?i)\b[a-z][a-z0-9+.-]*://\S+', '[адрес скрыт]', str(text))
-    text = re.sub(r'(?i)(?:\S+@)?(?:[\w.-]+|\[[0-9a-f:]+\]):\d{1,5}:\S+', '[прокси скрыт]', text)
+    text = re.sub(r'(?i)(?<!\w)(?!\d{2}:\d{2}:\d{2}(?=\s|$))(?:\S+@)?(?:[\w.-]+|\[[0-9a-f:]+\]):\d{1,5}:\S+', '[прокси скрыт]', text)
     text = re.sub(r'(?i)\b(?:bearer\s+|(?:password|passwd|пароль|secret|authorization|proxy|token|access_token|api[_-]?key)["\x27]?\s*[:=]\s*).*', '[данные скрыты]', text)
     text = re.sub(r'(?i)\bsk-[a-z0-9_-]{10,}', '[ключ скрыт]', text)
     return re.sub(r'(?i)[a-z]:\\users\\[^\\\r\n]+', '%USERPROFILE%', text)
+
+def process_list():
+    # Only image names and PIDs. Never request command lines or user names.
+    exe = Path(os.environ['SystemRoot'])/'System32/tasklist.exe'
+    output = subprocess.check_output(
+        [str(exe), '/NH', '/FO', 'CSV'], timeout=4, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    rows = csv.reader(output.decode('oem', errors='replace').splitlines())
+    processes = {int(row[1]):row[0] for row in rows if len(row) >= 2 and row[1].isdigit()}
+    if not processes:
+        raise ValueError('Windows вернула пустой список процессов')
+    return processes
+
+def snapshot():
+    from PyQt6.QtCore import QLockFile
+    from settings import DATA, profile_ports
+    from profile_catalog import safe_path
+    lines = ['--- Состояние Windows на момент проверки ---']
+    processes = None
+    try:
+        processes = process_list()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        lines.append('Не удалось получить список процессов: '+str(exc))
+    names = {'claude','claude-code','claude-desktop','chatgpt','codex','antigravity','agy',
+             'herdr','herdr-app','herdr-core','t3','t3code','t3 code','xray','sbiesvc'}
+    locks = []
+    try:
+        profiles = [*profile_ports(), 't3']
+    except (OSError,ValueError) as exc:
+        lines.append('Ошибка чтения каталога профилей: '+str(exc))
+        from settings import PROFILES
+        profiles = [*PROFILES, 't3']
+    for name in profiles:
+        try:
+            folder = safe_path(DATA/name)
+            path = safe_path(folder/'client.lock')
+            if path.exists():
+                ok, pid, _, app = QLockFile(str(path)).getLockInfo()
+                if not ok:
+                    locks.append(f'{name}: файл блокировки есть, данные владельца недоступны')
+                else:
+                    status = 'статус процесса неизвестен'
+                    if processes is not None:
+                        status = processes.get(pid, 'такого PID уже нет, возможна старая блокировка')
+                    locks.append(f'{name}: в файле блокировки {Path(app).name}, PID {pid}. Сейчас в Windows: {status}')
+            config = safe_path(folder/'settings.json')
+            if config.is_file():
+                cfg = json.loads(config.read_text(encoding='utf-8'))
+                if isinstance(cfg,dict):
+                    for key in ('client','desktop_client','agent_cli'):
+                        if isinstance(cfg.get(key),str):
+                            names.add(Path(cfg[key]).stem.casefold())
+        except (ValueError,OSError) as exc:
+            locks.append(f'{name}: ошибка доступа к профилю: {exc}')
+    if processes is not None:
+        groups = {}
+        for pid, image in processes.items():
+            if Path(image).stem.casefold() in names:
+                groups.setdefault(image.casefold(), []).append(pid)
+        lines.append('Процессы приложений и агентов. Совпадение имени само по себе не блокирует сохранение.')
+        for image, ids in sorted(groups.items()):
+            lines.append(f'{image} — {len(ids)} шт., PID '+', '.join(map(str,sorted(ids))))
+        if not groups:
+            lines.append('Подходящих процессов нет.')
+    lines.extend(locks or ['Файлы блокировки сеансов BubbleZip не обнаружены.'])
+    return '\n'.join(lines)
+
+def record_snapshot(add):
+    try:
+        add(snapshot())
+    except Exception as exc:
+        add(f'Ошибка диагностики Windows: {type(exc).__name__}: {exc}')
 
 class Journal:
     def __init__(self, kind, version):
@@ -59,6 +133,8 @@ class Journal:
         layout.addWidget(label)
         view = QPlainTextEdit()
         view.setReadOnly(True)
+        if os.name == 'nt':
+            record_snapshot(self.add)
         view.setPlainText(collect(self))
         from PyQt6.QtGui import QTextCursor
         view.moveCursor(QTextCursor.MoveOperation.End)

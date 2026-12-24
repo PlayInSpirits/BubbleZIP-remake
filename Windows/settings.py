@@ -70,7 +70,8 @@ def proxy_line(line):
 
 def write(path, data):
     STATE=path.parent
-    STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    from profile_catalog import PROFILE_MODE
+    STATE.mkdir(mode=PROFILE_MODE,parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile('w',dir=STATE,delete=False) as f:
         f.write(data)
     os.replace(f.name,path)

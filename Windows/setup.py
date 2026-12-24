@@ -73,6 +73,14 @@ def main():
         folder.mkdir(exist_ok=True)
         run('icacls.exe',folder,'/inheritance:r','/grant:r','*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F',
             '*S-1-5-19:(OI)(CI)RX','*'+sid+':(OI)(CI)M')
+    # Older installs created protected, admin-only directories during UAC.
+    # Restore inheritance on managed folders only, without walking user files.
+    from settings import profile_ports
+    from profile_catalog import safe_path
+    for name in (*profile_ports(), 't3'):
+        folder = safe_path(DATA / name)
+        folder.mkdir(exist_ok=True)
+        run('icacls.exe', folder, '/reset', '/L')
     print('Применение сетевых правил Sandboxie')
     logs=base/'Logs'
     if logs.is_symlink() or logs.is_junction():raise RuntimeError('Invalid log directory')

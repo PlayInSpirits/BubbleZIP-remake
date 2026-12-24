@@ -545,6 +545,8 @@ class Panel(QWidget):
         if self.journal:self.journal.add(f'[{self.profile}] {msg}')
         self.note.setText(msg)
     def save(self):
+        if self.journal:
+            self.journal.add(f'[{self.profile}] Нажата кнопка сохранения. Проверка настроек.')
         import updater
         if updater.updating():return self.message('Идёт установка обновления.')
         cfg=self.config()
@@ -574,7 +576,7 @@ class Panel(QWidget):
                 raise ValueError('Выберите сервер из списка.')
             if line:line=proxy_line(line)
             else:raise ValueError('Вставьте адрес прокси или ссылку VLESS.')
-            if running(self.unit):
+            if os.name != "nt" and running(self.unit):
                 raise ValueError('Закройте '+self.selector.currentText()+' перед изменением настроек.')
             self.start('save',{'line':line,'config':cfg})
         except ValueError as e:self.message(str(e))
@@ -626,6 +628,11 @@ class Panel(QWidget):
     def finished(self,code,*args):
         if self.journal:
             self.journal.add(f'[{self.profile}] {self.kind}: код {code}')
+            if code and self.kind in ('save','save-host'):
+                from diagnostics import record_snapshot
+                if self.job.error() != QProcess.ProcessError.UnknownError:
+                    self.journal.add(self.job.errorString())
+                record_snapshot(self.journal.add)
             if code and self.kind!='nodes':
                 self.journal.add(bytes(self.job.readAllStandardError()).decode('utf-8','replace'))
         if self.kind=='nodes':
