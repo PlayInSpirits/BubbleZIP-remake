@@ -112,7 +112,8 @@ def plan(binary,folder,state,env,prepare,host='t3'):
     endpoint=runtime/display
     if not endpoint.is_socket() or endpoint.stat().st_uid!=os.getuid():
         raise ValueError('Локальный сокет Wayland недоступен.')
-    from settings import SUBSCRIPTIONS, profile_paths
+    from settings import SUBSCRIPTIONS, profile_paths, custom_root
+    from profile_catalog import selection,initialize
     from route_guard import PROFILES, DIRECTORY
     args=['/usr/bin/bwrap','--die-with-parent','--unshare-user','--unshare-net','--unshare-pid','--unshare-ipc',
           '--bind','/','/','--proc','/proc','--dev-bind','/dev','/dev',
@@ -123,12 +124,17 @@ def plan(binary,folder,state,env,prepare,host='t3'):
     # the file. Stable directory mounts hide both existing and future secrets.
     profiles={profile_paths(p)[0] for p in PROFILES}|{Path.home()/'.local/share/antigravity-bubble',Path.home()/'.local/share/bubblezip'}
     profiles.update(d for d in (Path.home()/'.local/share').glob('bubblezip-*') if (d/'proxy').is_file())
-    masked=profiles-{state}
+    control=initialize()
+    args.extend(['--ro-bind',str(control),str(control)])
+    custom=custom_root()
+    if custom.is_symlink():raise ValueError('Недопустимый каталог профилей.')
+    custom.mkdir(mode=0o700,parents=True,exist_ok=True)
+    masked=(profiles-{state})|{custom}
     for d in sorted(masked,key=str):
         if d.is_symlink():raise ValueError('Недопустимая ссылка на профиль BubbleZip.')
         d.mkdir(mode=0o700,parents=True,exist_ok=True)
         args.extend(['--tmpfs',str(d)])
-    prepare(folder,args,env,pin_all=True,masked_dirs=masked)
+    prepare(folder,args,env,pin_all=True,masked_dirs=masked,profile_ids=selection(host))
     for d in sorted(masked,key=str):args.extend(['--remount-ro',str(d)])
     # Herdr's own state is needed by its app; its old proxy is not in active use.
     if state in profiles:

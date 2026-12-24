@@ -8,7 +8,7 @@ gui.icon=gui.QIcon(str(gui.ROOT/'icon.svg'))
 w=gui.Panel()
 w.show()
 from updater import VERSION
-assert VERSION in w.windowTitle() and w.selector.count()==7
+assert VERSION in w.windowTitle() and w.selector.count()==8
 assert any(VERSION in label.text() for label in w.findChildren(gui.QLabel))
 for i in range(7):
  w.selector.setCurrentIndex(i)

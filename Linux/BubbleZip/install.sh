@@ -53,6 +53,15 @@ if [[ -f "$units/antigravity-bubble.service" ]]; then
   native=1
   base="$HOME/.local/opt/bubblezip-panel"
 fi
+# Manual updates must not replace program files while a Bubble session is active.
+# The built-in updater already owns this same exclusive lease in --no-open mode.
+if [[ ${1:-} != --no-open ]]; then
+  install -d -m700 "$HOME/.local/share/bubblezip"
+  if [[ -L "$HOME/.local/share/bubblezip/launch.lck" ]]; then fail "Недопустимый файл блокировки BubbleZip."; fi
+  exec {manual_gate}>>"$HOME/.local/share/bubblezip/launch.lck"
+  flock -n -x "$manual_gate" || fail "Закройте все клиенты, T3 Code и Herdr через BubbleZip перед обновлением."
+fi
+/usr/bin/python3 -B ./app/profile_units.py check || fail "Сначала закройте дополнительные профили BubbleZip."
 if systemctl --user is-active --quiet bubblezip-claude-desktop.service; then fail "Сначала закройте Claude Desktop через BubbleZip."; fi
 for service in bubblezip.service bubblezip-claude.service bubblezip-chatgpt.service bubblezip-herdr.service bubblezip-herdrcli.service antigravity-bubble.service; do
   if [[ -n $(systemctl --user show "$service" -p StatusText --value 2>/dev/null) ]]; then
@@ -138,6 +147,9 @@ if ((native)); then id=bubblezip-panel; fi
 /usr/bin/python3 -B "$base/shortcut.py"
 desktop "$apps/$id.desktop" BubbleZip gui.py ''
 if [[ -f "$auto/$id.desktop" ]]; then sed -i "/^Hidden=/d;/^\[Desktop Entry\]$/a Hidden=true" "$auto/$id.desktop"; fi
+/usr/bin/python3 -B "$base/profile_catalog.py" || fail "Не удалось перенести метаданные профилей."
+/usr/bin/python3 -B "$base/profile_units.py" || fail "Не удалось восстановить дополнительные службы."
+/usr/bin/python3 -B "$base/sandbox_scope.py" || fail "Не удалось настроить ограничения ChatGPT."
 systemctl --user daemon-reload
 for variable in WAYLAND_DISPLAY DISPLAY XAUTHORITY; do
   if [[ -n ${!variable:-} ]]; then systemctl --user import-environment "$variable"; fi
@@ -150,7 +162,9 @@ for name in bubblezip bubblezip-claude bubblezip-chatgpt; do
   systemctl --user enable "$name.service"
   if [[ -s "$HOME/.local/share/$name/proxy" ]]; then systemctl --user restart "$name.service"; fi
 done
+/usr/bin/python3 -B "$base/profile_units.py" restart || fail "Не удалось перезапустить дополнительные профили."
 echo "BubbleZip установлен."
+if [[ -n ${manual_gate:-} ]]; then flock -u "$manual_gate"; exec {manual_gate}>&-; fi
 if [[ ${1:-} != --no-open ]]; then
   /usr/bin/python3 - "$base/gui.py" <<'PYEND'
 import os,sys,signal,time

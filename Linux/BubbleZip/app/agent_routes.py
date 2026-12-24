@@ -14,12 +14,12 @@ import sys
 from settings import ROOT as PANEL, HOME
 from relay_transport import credentials, relay
 import route_guard as guard
-from settings import profile_paths, read, validate
+from settings import profile_paths, read, validate, profile_kind
 from connection import adapter
 
 
 def cli_path(profile, cfg):
-    return cfg.get('client' if profile=='claude' else 'agent_cli') or ''
+    return cfg.get('client' if profile_kind(profile)=='claude' else 'agent_cli') or ''
 
 
 class Snapshot:
@@ -35,14 +35,16 @@ class Snapshot:
         guard.require(profile, self.key, cfg['country'])
         self.cfg = {k: cfg[k] for k in ('country', 'zone', 'language', 'doh') if k in cfg}
         selected = cli_path(profile,cfg)
+        if profile_kind(profile)!=profile and not selected:
+            raise guard.Blocked('Для дополнительного профиля укажите отдельный путь CLI; автоматический выбор запрещён.')
         if selected and (not os.path.isabs(selected) or not os.path.isfile(selected) or not os.access(selected,os.X_OK)):
             raise guard.Blocked('Выбранный файл агента недоступен. Проверьте путь в BubbleZip.')
-        if profile=='claude' and selected:
+        if profile_kind(profile)=='claude' and selected:
             from installation import valid_binary
             if not valid_binary('claude',Path(selected)):
                 raise guard.Blocked('Для Claude Code CLI выбран файл Claude Desktop.')
         self.cfg['agent_cli'] = selected
-        self.signature = guard.digest(self.line + json.dumps(self.cfg, sort_keys=True))
+        self.signature = guard.digest(profile + '\0' + self.line + json.dumps(self.cfg, sort_keys=True))
 
     def read_text(self):
         return self.line
@@ -183,7 +185,7 @@ async def listen(path, profile, tasks):
 NAMES = {'agy':'antigravity', 'claude':'claude', 'codex':'chatgpt'}
 
 
-def prepare(folder, args, env, *, pin_all=False, masked_dirs=()):
+def prepare(folder, args, env, *, pin_all=False, masked_dirs=(), profile_ids=None):
     routes = folder / 'routes'
     routes.mkdir(mode=0o700)
     original = []
@@ -193,11 +195,14 @@ def prepare(folder, args, env, *, pin_all=False, masked_dirs=()):
     paths += [HOME/'.local/state/omarchy/agent-accounts/bin', HOME/'.local/bin',
               Path('/usr/local/bin'), Path('/usr/bin'), Path('/usr/lib/openai-codex/bin'),
               Path('/usr/lib/claude-code')]
-    for name,profile in NAMES.items():
+    profile_ids=profile_ids or dict(zip(NAMES.values(),NAMES.values()))
+    for name,base in NAMES.items():
+        profile=profile_ids[base]
+        if profile_kind(profile)!=base:raise ValueError('Несовместимый профиль агента.')
         selected[name] = cli_path(profile,read(profile_paths(profile)[0]))
         candidates = [p/name for p in paths]
         if name == 'agy':
-            candidates.insert(0, profile_paths('antigravity')[0]/'cli/agy')
+            candidates.insert(0, profile_paths(profile)[0]/'cli/agy')
         if selected[name]:
             # Never silently substitute a PATH executable for a missing selection.
             commands[name] = selected[name]
@@ -227,7 +232,7 @@ def prepare(folder, args, env, *, pin_all=False, masked_dirs=()):
     for target in original:
         args.extend(['--ro-bind',str(PANEL/'agent.py'),target])
     cfg={'commands':commands,'selected':selected,'original':original,'root':str(PANEL),
-         'states':{p:str(profile_paths(p)[0]) for p in NAMES.values()}}
+         'states':{p:str(profile_paths(profile_ids[p])[0]) for p in NAMES.values()},'profile_ids':profile_ids}
     (routes/'commands.json').write_text(json.dumps(cfg))
     args.extend(['--ro-bind',str(routes),'/run/bubble-routes'])
     env['PATH']='/run/bubble-bin:'+env['PATH']
@@ -240,8 +245,11 @@ async def routing(folder):
     listeners = []
     try:
         if routes.is_dir():
-            for profile in NAMES.values():
-                listeners.append(asyncio.create_task(listen(routes/profile,profile,tasks)))
+            mapping=json.loads((routes/'commands.json').read_text()).get('profile_ids',dict(zip(NAMES.values(),NAMES.values())))
+            for base in NAMES.values():
+                selected=mapping[base]
+                if profile_kind(selected)!=base:raise ValueError('Несовместимый профиль агента.')
+                listeners.append(asyncio.create_task(listen(routes/base,selected,tasks)))
             await asyncio.sleep(0)
             for task in listeners:
                 if task.done():

@@ -1,128 +1,169 @@
-import os,sys,subprocess,shlex,tempfile,ssl,http.client,socket,errno
-os.environ['BUBBLE_PROFILE']=sys.argv[2]
+"""macOS panel actions. Every client launch uses a preflighted Seatbelt policy."""
+import io,os,sys,subprocess,shlex,json
+from contextlib import ExitStack
+if len(sys.argv)>2:os.environ['BUBBLE_PROFILE']=sys.argv[2]
 from settings import *
-from installation import executable,desktop_executable
+from installation import executable,desktop_executable,valid_desktop
 from bubble import ensure,running
 import updater
-from agent_route import allowed_ports,HOSTS,inject,snapshot,node_args
+from agent_route import HOSTS,inject,snapshot,node_args,token
+from profile_catalog import selection, KINDS
+from sandbox_policy import policy,run_preflight
+from probe import probe
+from profile_auth import environment,private_directory,migrate_legacy
 
-def policy(profile):
-    rules=['(version 1)','(allow default)','(deny network*)']
-    for name in PROFILES:
-        state=profile_paths(name)[0]
-        for path in (menu_path(state),state/'proxy',state/'settings.json'):
-            rules.append('(deny file-read* file-write* (literal '+json.dumps(str(path),ensure_ascii=False)+'))')
-    rules.append('(deny file-read* file-write* (subpath '+json.dumps(str(DATA/'countries'),ensure_ascii=False)+'))')
-    if profile in HOSTS:
-        # Keep local herdr-core startup in the inherited sandbox.
-        rules.append('(deny process-exec (literal "/bin/launchctl"))')
-    for port in allowed_ports(profile):
-        rules.append(f'(allow network-outbound (remote ip "localhost:{port}"))')
-    return ''.join(rules)
 
-def probe(port,country):
-    for family,addr in [(socket.AF_INET,'192.0.2.1'),(socket.AF_INET6,'2001:db8::1')]:
-        for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
-            with socket.socket(family,kind) as sock:
-                sock.settimeout(2)
-                try:
-                    if kind==socket.SOCK_STREAM:sock.connect((addr,443))
-                    else:sock.sendto(b'B',(addr,53))
-                except OSError as e:
-                    if e.errno in (errno.EPERM,errno.EACCES):continue
-                raise ValueError('Нет подтверждения блокировки прямого TCP или UDP.')
-    c=http.client.HTTPSConnection('127.0.0.1',port,timeout=15,context=ssl.create_default_context())
-    c.set_tunnel('ipinfo.io',443)
-    c.request('GET','/country')
-    r=c.getresponse()
-    if r.status!=200 or r.read(64).strip()!=country.encode():raise ValueError('Страна не совпала.')
-    return 'Проверены ограничения TCP/UDP и страна '+country+'.'
+def acquire(stack,profile):
+    from profile_catalog import acquire as take
+    lock=take(profile_paths(profile)[0]/'client.lock')
+    stack.callback(lock.unlock)
+    return lock
+
+
+def profile_route(profile,cfg):
+    from service import revision
+    rev=revision(profile)
+    if not rev:raise ValueError('Настройки профиля не подтверждены.')
+    return {'port':profile_port(profile),'country':cfg['country'],'token':token(rev)}
+
+
+def validate_paths(cfg, profile):
+    name=profile_kind(profile)
+    cli=cfg.get('client' if name=='claude' else 'agent_cli')
+    client=cfg.get('client')
+    if profile!=name and not cli:raise ValueError('Укажите отдельный CLI дополнительного профиля.')
+    if profile!=name and name!='claude' and not client:raise ValueError('Укажите путь к приложению дополнительного профиля.')
+    if cli and (not Path(cli).is_absolute() or not Path(cli).is_file() or not os.access(cli,os.X_OK)):
+        raise ValueError('Укажите доступный исполняемый файл CLI.')
+    if name=='claude':
+        if cli and valid_desktop(cli):raise ValueError('Выберите Claude CLI, не Claude Desktop.')
+        if cfg.get('desktop_client') and not valid_desktop(cfg['desktop_client'],cli):raise ValueError('Укажите отдельный Claude Desktop.')
+    if name=='chatgpt' and cfg.get('codex_home'):
+        from codex_accounts import valid_home
+        if not valid_home(cfg['codex_home']):raise ValueError('Укажите безопасный CODEX_HOME с локальной авторизацией.')
+
+
+def t3_action(mode):
+    import t3_host
+    if mode=='save-host':
+        cfg=json.load(sys.stdin)
+        t3_host.save_desktop(cfg['client'])
+        from shortcut import sync
+        sync('t3')
+        return 'Путь T3 Code сохранён.'
+    if mode=='check-host':
+        t3_host.check_session()
+        return 'Проверены выбранные маршруты T3 и ограничения сети.'
+    if mode=='launch-host':
+        t3_host.resolve_desktop()
+        t3_host.active_routes()
+        if sys.platform!='darwin':raise ValueError('Нативный запуск T3 для macOS доступен только на Mac.')
+        if running('t3'):raise ValueError('T3 уже запущен.')
+        subprocess.Popen([sys.executable,'-E','-s','-B',str(ROOT/'t3_host.py')],start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return 'Запрошен изолированный запуск T3. Выполняется проверка сети и профилей.'
+    raise ValueError('Неизвестный режим T3.')
+
 
 def main():
     mode=sys.argv[1]
-    # No credentials or settings reads in the sandboxed probe. Parent supplies
-    # only the validated country; the profile port is fixed in settings.
-    port=PROFILES[PROFILE]
+    # Compatibility only; new sandboxed preflight imports no settings at all.
     if mode=='probe':
         if len(sys.argv)!=4 or not re.fullmatch('[A-Z]{2}',sys.argv[3]):raise ValueError('Некорректная страна проверки.')
-        return probe(port,sys.argv[3])
+        return probe(profile_port(PROFILE),sys.argv[3])
     guard=updater.lease()
     if not guard:raise ValueError('Идёт обновление.')
-    from PyQt6.QtCore import QLockFile
-    lock=None
-    if mode in ('save','session','session-desktop'):
-        from agent_route import AGENTS
-        names={PROFILE,*HOSTS} if mode=='save' and PROFILE in AGENTS.values() else {PROFILE}
-        held=[]
-        for name in sorted(names):
-            state=profile_paths(name)[0]
-            state.mkdir(parents=True,exist_ok=True)
-            item=QLockFile(str(state/'client.lock'))
-            item.setStaleLockTime(0)
-            if not item.tryLock(0):raise ValueError('Профиль занят. Сначала закройте клиент и Herdr/ZCode Bubble.')
-            held.append(item)
-            if name==PROFILE:lock=item
-    import route_guard
-    cfg=route_guard.save() if mode=='save' else read()
-    route_guard.require(cfg)
-    validate(cfg)
-    if mode in ('save','appearance'):
-        from shortcut import sync
-        sync(PROFILE,cfg['country'])
-        if PROFILE=='claude':sync(PROFILE,cfg['country'],desktop=True)
-        note=''
-        if PROFILE=='antigravity':
-            import localize
-            note=localize.apply(sys.argv[3]=='ru')
-        ensure(PROFILE)
-        return 'Настройки и ярлык сохранены. '+note
-    ensure(PROFILE)
-    jail=['/usr/bin/sandbox-exec','-p',policy(PROFILE)]
-    check=subprocess.run([*jail,sys.executable,'-B',__file__,'probe',PROFILE,cfg['country']],capture_output=True,timeout=30)
-    if check.returncode:raise ValueError('Проверка сети или страны не пройдена. Запуск отменён.')
-    if mode=='check':return check.stdout.decode().strip()
-    if mode not in ('launch','session','launch-desktop','session-desktop') or (mode.endswith('-desktop') and PROFILE!='claude'):raise ValueError('Неизвестный режим.')
+    if PROFILE=='t3':return t3_action(mode)
+    base=profile_kind(PROFILE)
+    if mode not in ('save','appearance','check','launch','session','launch-desktop','session-desktop') or (mode.endswith('-desktop') and base!='claude'):
+        raise ValueError('Неизвестный режим.')
     desktop=mode.endswith('-desktop')
-    if lock is None and running(PROFILE):raise ValueError('Приложение уже запущено.')
-    if mode in ('launch','launch-desktop'):
-        if desktop:desktop_executable()
-        cmd=[sys.executable,'-B',__file__,'session-desktop' if desktop else 'session',PROFILE]
-        if PROFILE in TERMINALS and not desktop:
-            script=STATE/(CLIENTS[PROFILE]+' Bubble.command')
-            script.write_text('#!/bin/bash\nexec '+shlex.join(cmd)+'\n')
-            script.chmod(0o700)
-            subprocess.run(['/usr/bin/open','-a','Terminal',script],check=True)
-        else:
-            subprocess.Popen(cmd,start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        return 'Страна подтверждена. Запуск запрошен.'
-    if lock is None:raise ValueError('Профиль не заблокирован.')
-    url='http://127.0.0.1:'+str(port)
-    env={k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')}
-    env.update(HTTP_PROXY=url,HTTPS_PROXY=url,ALL_PROXY=url,http_proxy=url,https_proxy=url,
-               NODE_USE_ENV_PROXY='1',NO_PROXY='localhost,127.0.0.1',TZ=cfg['zone'],LANG=cfg['language'].replace('-','_')+'.UTF-8')
-    exe=desktop_executable() if desktop else executable()
-    if PROFILE=='antigravity':
-        from localize import localized,installed
-        if installed():exe=localized()
-    args=[exe]
-    if PROFILE in HOSTS:inject(env,snapshot())
-    if PROFILE in ('herdr','herdrcli'):
-        for key in list(env):
-            if key.startswith(('HERDR_','HC_')):env.pop(key,None)
-        env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(STATE/'config'),HERDR_APP_NO_UPDATE='1')
-    if PROFILE=='herdrcli':
-        args.extend(['--session','bubblezip'])
-    if PROFILE=='zcodecli' and exe.suffix=='.cjs':
-        import shutil
-        node=shutil.which('node') or next((p for p in ('/opt/homebrew/bin/node','/usr/local/bin/node') if os.access(p,os.X_OK)),None)
-        if not node:raise ValueError('Для запуска zcode.cjs нужен Node.js.')
-        args=node_args(node,exe,jail)
-    if desktop or (PROFILE not in TERMINALS and PROFILE!='herdr'):
-        args+=['--lang='+cfg['language'],'--proxy-server='+url,'--disable-quic','--user-data-dir='+str(STATE/('desktop-app' if desktop else 'app'))]
-    if PROFILE=='chatgpt':env['CODEX_HOME']=str(STATE/'codex')
-    try:subprocess.run([*jail,*args],cwd=HOME,env=env,check=True)
-    finally:lock.unlock()
-    return ''
+    import route_guard
+    from service import revision
+    with ExitStack() as stack:
+        # Lock parent and selected child profiles for the entire session. A GUI
+        # save cannot switch an active agent to a new broker on the same port.
+        mapping=selection(PROFILE) if PROFILE in HOSTS else {}
+        if mode in ('save','appearance','session','session-desktop'):
+            names={PROFILE}
+            if mode=='save' and base in KINDS:names.update(HOSTS)
+            if mode in ('session','session-desktop'):names.update(mapping.values())
+            for name in sorted(names):acquire(stack,name)
+            if PROFILE in HOSTS and selection(PROFILE)!=mapping:raise ValueError('Выбор маршрутов изменился; повторите запуск.')
+        if mode=='save':
+            original=sys.stdin
+            draft=json.load(original);validate(draft['config']);validate_paths(draft['config'],PROFILE)
+            try:
+                sys.stdin=io.StringIO(json.dumps(draft))
+                cfg=route_guard.save()
+            finally:sys.stdin=original
+        else:cfg=read()
+        route_guard.require(cfg);validate(cfg);validate_paths(cfg,PROFILE)
+        if mode in ('save','appearance'):
+            from shortcut import sync
+            sync(PROFILE,cfg['country'])
+            if base=='claude':sync(PROFILE,cfg['country'],desktop=True)
+            note=''
+            if PROFILE=='antigravity':
+                import localize
+                note=localize.apply(len(sys.argv)>3 and sys.argv[3]=='ru')
+            ensure(PROFILE)
+            return 'Настройки и ярлык сохранены. '+note
+        ensure(PROFILE)
+        port=profile_port(PROFILE)
+        routes=json.loads(snapshot(PROFILE)) if PROFILE in HOSTS else {}
+        if any(row['profile']!=mapping[key] for key,row in routes.items()):raise ValueError('Выбор маршрутов изменился.')
+        for row in routes.values():ensure(row['profile'])
+        jail=['/usr/bin/sandbox-exec','-p',policy(PROFILE,routes=routes,accounts=(cfg.get('codex_home',''),))]
+        preflight=[profile_route(PROFILE,cfg)]
+        # T3 separately uses 3 agents. Herdr/ZCode has own route plus up to 3 configured agents.
+        preflight.extend({'port':r['port'],'country':r['country'],'token':r['token']} for r in routes.values())
+        check=run_preflight(jail,preflight)
+        if mode=='check':return check
+        if mode in ('launch','launch-desktop'):
+            if running(PROFILE):raise ValueError('Приложение уже запущено.')
+            if desktop:desktop_executable(profile=PROFILE)
+            else:executable(PROFILE)
+            cmd=[sys.executable,'-B',__file__,'session-desktop' if desktop else 'session',PROFILE]
+            if base in TERMINALS and not desktop:
+                script=STATE/(CLIENTS[base]+' Bubble.command')
+                if script.is_symlink():raise ValueError('Недопустимый путь запуска.')
+                script.write_text('#!/bin/bash\nexec '+shlex.join(cmd)+'\n')
+                script.chmod(0o700)
+                subprocess.run(['/usr/bin/open','-a','Terminal',script],check=True)
+            else:
+                subprocess.Popen(cmd,start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            return 'Страна подтверждена. Запуск запрошен.'
+        client_root=migrate_legacy(PROFILE,STATE,HOME)
+        # Host routes get separate writable authentication roots before the guest starts.
+        for row in routes.values():migrate_legacy(row['profile'],profile_paths(row['profile'])[0],HOME)
+        url='http://127.0.0.1:'+str(port)
+        env={k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')}
+        env.update(HTTP_PROXY=url,HTTPS_PROXY=url,ALL_PROXY=url,http_proxy=url,https_proxy=url,all_proxy=url,
+                   NODE_USE_ENV_PROXY='1',NO_PROXY='localhost,127.0.0.1',no_proxy='localhost,127.0.0.1',TZ=cfg['zone'],LANG=cfg['language'].replace('-','_')+'.UTF-8')
+        exe=desktop_executable(profile=PROFILE) if desktop else executable(PROFILE)
+        if PROFILE=='antigravity':
+            from localize import localized,installed
+            if installed():exe=localized()
+        args=[exe]
+        if PROFILE in HOSTS:inject(env,json.dumps(routes,separators=(',',':')))
+        if PROFILE in ('herdr','herdrcli'):
+            for key in list(env):
+                if key.startswith(('HERDR_','HC_')):env.pop(key,None)
+            env.update(HC_SESSION='bubblezip',HERDR_APP_HOME=str(client_root/'config'),HERDR_APP_NO_UPDATE='1')
+        if PROFILE=='herdrcli':args.extend(['--session','bubblezip'])
+        if PROFILE=='zcodecli' and exe.suffix=='.cjs':
+            import shutil
+            node=shutil.which('node') or next((p for p in ('/opt/homebrew/bin/node','/usr/local/bin/node') if os.access(p,os.X_OK)),None)
+            if not node:raise ValueError('Для запуска zcode.cjs нужен Node.js.')
+            args=node_args(node,exe,jail)
+        if desktop or (base not in TERMINALS and PROFILE!='herdr'):
+            folder=private_directory(client_root/('desktop-app' if desktop else 'app'))
+            args+=['--lang='+cfg['language'],'--proxy-server='+url,'--disable-quic','--user-data-dir='+str(folder)]
+        env=environment(PROFILE,base,client_root,cfg,env,desktop=desktop,cli=(base in TERMINALS and not desktop))
+        # Revalidate snapshot after preflight before exec while profile locks are held.
+        if token(revision(PROFILE) or b'')!=preflight[0]['token']:raise ValueError('Маршрут изменился после проверки.')
+        subprocess.run([*jail,*args],cwd=HOME,env=env,check=True)
+        return ''
 
 if __name__=='__main__':
     try:print(main(),flush=True)

@@ -9,6 +9,7 @@ from PyQt6.QtGui import QIcon
 from settings import CLIENTS,ROOT,profile_paths,LANGS,read,validate,proxy_line
 from installation import executable
 from subscriptions import ServerPicker, load_menu, save_menu
+from profile_catalog import catalog, initialize as init_profiles, add as add_profile, kind as profile_kind, choices, selection, set_selection, KINDS
 
 def control(unit,*args):
     return subprocess.run(['systemctl','--user',*args,unit],capture_output=True,text=True,timeout=22)
@@ -100,6 +101,7 @@ class Panel(QWidget):
             parent.addWidget(b)
             return b
         top=responsive(box)
+        self.top_row=top
         brand=QHBoxLayout()
         top.addLayout(brand)
         label(brand,'').setPixmap(icon.pixmap(44,44))
@@ -109,8 +111,15 @@ class Panel(QWidget):
         top.addLayout(profile_row)
         label(profile_row,'ПРОФИЛЬ','muted')
         self.selector=QComboBox()
-        self.selector.addItems(list(PANEL_PROFILES.values()))
+        self.selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.selector.setMinimumContentsLength(12)
+        init_profiles()
+        self.profiles={**PANEL_PROFILES,**catalog()}
+        for key,value in self.profiles.items():self.selector.addItem(value,key)
         profile_row.addWidget(self.selector,1)
+        self.addprofile=button(profile_row,"+",self.create_profile)
+        self.addprofile.setToolTip("Добавить профиль ChatGPT, Claude Code или Antigravity")
+        self.addprofile.setMaximumWidth(45)
         card=QFrame()
         card.setObjectName('card')
         box.addWidget(card)
@@ -240,7 +249,7 @@ class Panel(QWidget):
         routebox.setContentsMargins(0,0,0,0)
         self.routebuttons={}
         for name,caption in [('chatgpt','Codex'),('claude','Claude Code'),('antigravity','Antigravity')]:
-            b=button(routebox,caption,lambda checked=False,n=name:self.selector.setCurrentIndex(tuple(PANEL_PROFILES).index(n)))
+            b=button(routebox,caption,lambda checked=False,n=name:self.choose_route(n))
             b.setStyleSheet('font-size:13px;padding:8px 5px')
             b.setToolTip('Открыть настройки маршрута '+caption)
             self.routebuttons[name]=(b,caption)
@@ -287,16 +296,20 @@ class Panel(QWidget):
         # Use logical pixels (Qt scales these with the display DPI). Hysteresis
         # avoids oscillation when the vertical scrollbar appears/disappears.
         compact=width < (565 if self.compact else 545)
+        top_compact=width<600
         margin=14 if compact else 24
         label_width=max(137,self.pathlabel.fontMetrics().horizontalAdvance('Путь к CLI Antigravity')+6)
         input_width=self.client.fontMetrics().horizontalAdvance('Выбор или автопоиск пути')+24
         path_min=2*margin+label_width+input_width+self.path_buttons.minimumSize().width()+20
         path_compact=compact or width < path_min
-        if compact==self.compact and path_compact==self.path_compact:return
+        if compact==self.compact and path_compact==self.path_compact:
+            self.top_row.setDirection(QBoxLayout.Direction.TopToBottom if top_compact else QBoxLayout.Direction.LeftToRight)
+            return
         self.compact=compact
         self.path_compact=path_compact
         direction=QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         for row_layout in self.responsive_rows:row_layout.setDirection(direction)
+        self.top_row.setDirection(QBoxLayout.Direction.TopToBottom if top_compact else QBoxLayout.Direction.LeftToRight)
         path_direction=QBoxLayout.Direction.TopToBottom if path_compact else QBoxLayout.Direction.LeftToRight
         for path_row in (self.path_row,self.cli_layout):path_row.setDirection(path_direction)
         self.content_layout.setContentsMargins(margin,16,margin,16)
@@ -305,6 +318,64 @@ class Panel(QWidget):
             path_label.setMinimumWidth(0 if path_compact else label_width)
             path_label.setMaximumWidth(16777215 if path_compact else label_width)
         self.content.updateGeometry()
+
+    @property
+    def profile_type(self):
+        return profile_kind(self.profile) if self.profile else None
+
+    def go_profile(self,key):
+        index=self.selector.findData(key)
+        if index>=0:self.selector.setCurrentIndex(index)
+
+    def create_profile(self):
+        base,ok=QInputDialog.getItem(self,'Новый профиль','Тип приложения',list(KINDS.values()),0,False)
+        if not ok:return
+        key=next(k for k,v in KINDS.items() if v==base)
+        name,ok=QInputDialog.getText(self,'Новый профиль','Название профиля')
+        if not ok:return
+        try:
+            profile=add_profile(key,name)
+            self.profiles[profile]=name.strip()
+            self.selector.addItem(name.strip(),profile)
+            self.go_profile(profile)
+            self.message('Профиль создан. Укажите пути приложения, CLI и подключение.')
+        except (OSError,ValueError) as e:self.message(str(e))
+
+    def refresh_host_routes(self):
+        from shortcut import saved_region
+        try:mapping=selection(self.profile)
+        except (OSError,ValueError,TypeError):
+            for btn,caption in self.routebuttons.values():btn.setText(caption+' · ошибка')
+            return
+        for base,(btn,caption) in self.routebuttons.items():
+            selected=mapping[base]
+            name=self.profiles.get(selected,selected)
+            short=name if len(name)<=16 else name[:14]+'…'
+            btn.setText((caption if selected==base else short)+' · '+saved_region(selected))
+            btn.setToolTip(caption+' → '+name+'; нажмите для выбора профиля')
+
+    def choose_route(self,base):
+        from shortcut import saved_region,sync_t3,sync_profile
+        try:
+            candidates=choices(base)
+            current_id=selection(self.profile)[base]
+            if len(candidates)==1:
+                self.go_profile(base)
+                return
+            rows={self.profiles[p]+' · '+saved_region(p):p for p in candidates}
+            edit='Настроить текущий профиль…'
+            options=[*rows,edit]
+            default=candidates.index(current_id)
+            value,ok=QInputDialog.getItem(self,'Профиль агента',KINDS[base],options,default,False)
+            if not ok:return
+            if value==edit:self.go_profile(current_id);return
+            selected=rows[value]
+            set_selection(self.profile,base,selected)
+            if self.profile=='t3':sync_t3()
+            else:sync_profile(self.profile)
+            self.refresh_host_routes()
+            self.message('Профиль агента сохранён. Используется при следующем запуске.')
+        except (OSError,ValueError,KeyError,TypeError) as e:self.message(str(e))
 
     def host_path(self):
         if self.profile=='t3':return self.t3_detected()
@@ -372,7 +443,7 @@ class Panel(QWidget):
         self.client.setText(path)
         self.message('Путь к T3 Code сохранён для панели и ярлыка. Настройки маршрутов не менялись.')
     def launch_host(self):
-        name=PANEL_PROFILES[self.profile]
+        name=self.profiles[self.profile]
         path=self.client.text().strip()
         if not path or self.dirty():
             self.present()
@@ -395,26 +466,35 @@ class Panel(QWidget):
         from discovery import discover, choose
         field=self.agentcli if cli else self.client
         if not field.isEnabled():return
-        if self.profile=='claude' and not cli:
+        if self.profile_type=='claude' and not cli:
             from installation import desktop_executable
-            try:default=str(desktop_executable(discover=True))
+            try:default=str(desktop_executable(discover=True,profile=self.profile))
             except OSError:default=''
         else:default='' if cli else (self.t3_detected() if self.profile=='t3' else client_path(self.profile))
-        paths=discover(self.profile,cli,(field.text(),default))
-        if not paths:
+        paths=discover(self.profile_type,cli,(field.text(),default))
+        if cli and self.profile_type=='chatgpt':
+            from codex_profiles import known_launchers, make_launcher
+            paths=sorted(set(paths+known_launchers()),key=str.casefold)
+            def choose_home():
+                folder=QFileDialog.getExistingDirectory(self,'Выберите каталог CODEX_HOME',os.path.expanduser('~'))
+                if folder:
+                    try:field.setText(make_launcher(folder));field.setCursorPosition(0)
+                    except (OSError,ValueError) as e:self.message(str(e))
+            choose(field,paths,directory=choose_home)
+        elif not paths:
             return self.message('Ничего не найдено. Укажите файл через «Выбрать…».')
-        choose(field,paths)
+        else:choose(field,paths)
 
     def config(self):
         cfg=dict(zone=self.zone.currentText().strip(),language=self.lang.currentText(),country=self.base['country'])
         url=self.doh.currentText().strip()
         if url!='https://9.9.9.9/dns-query':cfg['doh']=url
-        if self.profile=='claude':
+        if self.profile_type=='claude':
             if self.client.text().strip():cfg['desktop_client']=self.client.text().strip()
             if self.agentcli.text().strip():cfg['client']=self.agentcli.text().strip()
         else:
             if self.client.text().strip():cfg['client']=self.client.text().strip()
-            if self.profile in ('antigravity','chatgpt') and self.agentcli.text().strip():
+            if self.profile_type in ('antigravity','chatgpt') and self.agentcli.text().strip():
                 cfg['agent_cli']=self.agentcli.text().strip()
         return cfg
     def subscription(self):
@@ -436,8 +516,8 @@ class Panel(QWidget):
         self.doh.setCurrentText(cfg.get('doh','https://9.9.9.9/dns-query'))
         self.zone.setCurrentText(cfg['zone'])
         self.lang.setCurrentText(cfg['language'])
-        self.client.setText(cfg.get('desktop_client' if self.profile=='claude' else 'client',''))
-        self.agentcli.setText(cfg.get('client' if self.profile=='claude' else 'agent_cli',''))
+        self.client.setText(cfg.get('desktop_client' if self.profile_type=='claude' else 'client',''))
+        self.agentcli.setText(cfg.get('client' if self.profile_type=='claude' else 'agent_cli',''))
         self.agentcli.setCursorPosition(0)
         self.picker.restore(line,menu)
     def update_country(self):
@@ -452,27 +532,29 @@ class Panel(QWidget):
         if self.profile in LOCAL_HOSTS:self.host_drafts[self.profile]=self.client.text()
         elif self.profile:
             self.drafts[self.profile]=(self.config(),self.proxy.text(),self.picker.snapshot())
-        self.profile=tuple(PANEL_PROFILES)[index]
+        self.profile=self.selector.itemData(index)
+        if self.profile is None:return
         local=self.profile in LOCAL_HOSTS
         self.netbox.setVisible(not local)
-        self.pathlabel.setText('Путь к Claude Desktop' if self.profile=='claude' else 'Путь к '+PANEL_PROFILES[self.profile])
-        self.pathlabel.setToolTip('Исполняемый файл T3 Code Desktop (ELF или AppImage)' if self.profile=='t3' else 'Путь к исполняемому файлу '+PANEL_PROFILES[self.profile])
+        self.pathlabel.setText('Путь к Claude Desktop' if self.profile_type=='claude' else 'Путь к '+KINDS.get(self.profile_type,self.profiles[self.profile]))
+        self.pathlabel.setToolTip('Исполняемый файл T3 Code Desktop (ELF или AppImage)' if self.profile=='t3' else 'Путь к исполняемому файлу '+self.profiles[self.profile])
         self.traytest.setVisible(not local)
         self.testbtn.setVisible(not local)
         self.savebtn.setToolTip('Сохранить только путь к приложению.' if local else
             'Обновить настройки и ярлык. При изменении сети перезапускается только выбранный туннель.')
-        self.launchbtn.setText('Открыть Claude Code CLI' if self.profile=='claude' else 'Открыть '+self.selector.currentText())
+        launch_name=self.selector.currentText()+(' CLI' if self.profile_type=='claude' else '')
+        self.launchbtn.setText('Открыть '+(launch_name if len(launch_name)<=27 else launch_name[:25]+'…'))
+        self.launchbtn.setToolTip('Открыть '+launch_name)
         self.runaction.setText(self.launchbtn.text())
-        self.desktopbtn.setVisible(self.profile=='claude')
-        self.desktopaction.setVisible(self.profile=='claude')
-        self.clirow.setVisible(self.profile in ('antigravity','chatgpt','claude'))
-        self.clilabel.setText('Путь к CLI '+PANEL_PROFILES[self.profile])
-        self.clilabel.setToolTip({'antigravity':'Исполняемый файл agy','chatgpt':'Исполняемый файл codex','claude':'Исполняемый файл claude'}.get(self.profile,''))
+        self.desktopbtn.setVisible(self.profile_type=='claude')
+        self.desktopaction.setVisible(self.profile_type=='claude')
+        self.clirow.setVisible(self.profile_type in ('antigravity','chatgpt','claude'))
+        self.clilabel.setText('Путь к CLI '+KINDS.get(self.profile_type,self.profiles[self.profile]))
+        self.clilabel.setToolTip({'antigravity':'Исполняемый файл agy','chatgpt':'Исполняемый файл codex','claude':'Исполняемый файл claude'}.get(self.profile_type,''))
         self.routes.setVisible(local)
         if local:
             from shortcut import saved_region
-            for name,(btn,caption) in self.routebuttons.items():
-                btn.setText(caption+' · '+saved_region(name))
+            self.refresh_host_routes()
             self.unit=self.secret=self.state=None
             self.proxy.clear()
             self.agentcli.clear()
@@ -480,17 +562,17 @@ class Panel(QWidget):
             self.host_saved=self.host_path()
             self.client.setText(self.host_drafts.get(self.profile,self.host_saved))
             self.client.setPlaceholderText('Выбор или автопоиск пути')
-            self.hint.setText('Нажмите на агента, чтобы выбрать маршрут. Страна на кнопке соответствует сохранённому профилю.')
+            self.hint.setText('Нажмите на агента, чтобы выбрать сохранённый профиль. Перезапустите оболочку после смены профиля.')
             self.refresh()
             self.message('Для Git и загрузок используйте агента. Вход через обычный браузер использует сеть браузера.')
             return
-        command={'chatgpt':'codex','antigravity':'agy','claude':'claude code'}[self.profile]
-        self.hint.setText('Herdr и T3 Code, запущенные через Bubble, используют этот профиль '+command+', если он настроен')
+        command={'chatgpt':'codex','antigravity':'agy','claude':'claude code'}[self.profile_type]
+        self.hint.setText('Herdr и T3 Code, запущенные через Bubble, используют этот профиль '+command+', если он выбран и настроен' if self.profile in PANEL_PROFILES else 'Выберите этот профиль '+command+' в настройках Herdr или T3 Code, чтобы использовать его маршрут и CLI.')
         self.state,self.unit=profile_paths(self.profile)
         self.secret=self.state/'proxy'
         self.base=read(self.state)
         # Older panels discovered the client without saving its path.
-        if 'client' not in self.base and ((self.state/'settings.json').is_file() or self.secret.is_file()):
+        if self.profile in PANEL_PROFILES and 'client' not in self.base and ((self.state/'settings.json').is_file() or self.secret.is_file()):
             detected=client_path(self.profile)
             if detected:
                 self.base['client']=detected
@@ -509,7 +591,7 @@ class Panel(QWidget):
                      'Проверка страны перед каждым запуском.' if self.secret.exists() else 'Для этого профиля пока нет прокси.')
     def copy_profile(self):
         if self.profile in LOCAL_HOSTS:return
-        choices={label:name for name,label in CLIENTS.items()
+        choices={label:name for name,label in self.profiles.items()
                  if name not in LOCAL_HOSTS and name!=self.profile and (profile_paths(name)[0]/'proxy').is_file()}
         if not choices:
             self.message('Сначала сохраните прокси в другом профиле.')
@@ -526,7 +608,7 @@ class Panel(QWidget):
             return
         cfg.pop('desktop_client',None)
         cfg.pop('agent_cli',None)
-        if self.profile=='claude':
+        if self.profile_type=='claude':
             cfg['desktop_client']=self.client.text()
             cfg['client']=self.agentcli.text()
         else:
@@ -549,13 +631,19 @@ class Panel(QWidget):
             QApplication.quit()
     def refresh(self):
         if self.profile in LOCAL_HOSTS:
-            label=PANEL_PROFILES[self.profile]+'  /  Без внешней сети'
+            label=self.profiles[self.profile]+'  /  Без внешней сети'
             self.status.setText(label)
             self.status.setStyleSheet('color:#a7b6cc')
             self.tray.setToolTip('BubbleZip · '+label)
             return
         active=current(self.unit)
         status='●  Bubble работает' if active else '○  Bubble не запущен'
+        if not active:
+            try:
+                state=control(self.unit,'show','-p','ActiveState','--value').stdout.strip()
+                if state in ('activating','reloading','deactivating'):status='○  Bubble перезапускается'
+                elif state=='failed':status='○  Ошибка службы Bubble'
+            except (OSError,subprocess.TimeoutExpired):pass
         self.status.setText(status+'    /    '+(self.base['country'] if self.saved_line else 'Нет прокси'))
         self.status.setStyleSheet('color:'+('#6be4c6' if active else '#ffcb87'))
         self.tray.setToolTip('BubbleZip  '+status)
@@ -570,11 +658,13 @@ class Panel(QWidget):
         cfg=self.config()
         try:
             validate(cfg)
-            agent=cfg.get('client' if self.profile=='claude' else 'agent_cli')
-            if self.profile=='claude' and cfg.get('desktop_client'):
+            agent=cfg.get('client' if self.profile_type=='claude' else 'agent_cli')
+            if self.profile not in PANEL_PROFILES and not agent:raise ValueError('Укажите отдельный CLI для дополнительного профиля.')
+            if self.profile not in PANEL_PROFILES and self.profile_type!='claude' and not cfg.get('client'):raise ValueError('Укажите путь к приложению дополнительного профиля.')
+            if self.profile_type=='claude' and cfg.get('desktop_client'):
                 from installation import valid_claude_desktop
                 if not valid_claude_desktop(cfg['desktop_client'],agent):raise ValueError('Укажите отдельный исполняемый файл Claude Desktop.')
-            if self.profile=='claude' and agent:
+            if self.profile_type=='claude' and agent:
                 from installation import valid_binary
                 from pathlib import Path
                 if not valid_binary('claude',Path(agent)):raise ValueError('Укажите отдельный исполняемый файл Claude Code CLI.')
@@ -589,7 +679,7 @@ class Panel(QWidget):
                 raise ValueError('Выберите сервер из списка.')
             if line:line=proxy_line(line)
             else:raise ValueError('Вставьте адрес прокси или ссылку VLESS.')
-            if self.profile=='claude' and current('bubblezip-claude-desktop.service'):
+            if self.profile_type=='claude' and current(__import__('profile_units').desktop_unit(self.profile)):
                 raise ValueError('Закройте Claude Desktop перед изменением настроек.')
             if current(self.unit) and control(self.unit,'show','-p','StatusText','--value').stdout.strip():
                 raise ValueError('Закройте '+self.selector.currentText()+' перед изменением настроек.')
@@ -615,15 +705,15 @@ class Panel(QWidget):
     def launch(self):
         if self.profile in LOCAL_HOSTS:return self.launch_host()
         if self.ready():
-            if not (self.agentcli.text() if self.profile=='claude' else self.client.text()) and not client_path(self.profile):
+            if not (self.agentcli.text() if self.profile_type=='claude' else self.client.text()) and not client_path(self.profile):
                 self.present()
                 self.message('Приложение не найдено. Проверьте установку.')
                 return
             self.start('launch')
     def launch_desktop(self):
-        if self.profile!='claude' or not self.ready():return
+        if self.profile_type!='claude' or not self.ready():return
         from installation import desktop_executable
-        try:desktop_executable()
+        try:desktop_executable(profile=self.profile)
         except OSError:return self.message('Claude Desktop не найден. Укажите его путь и сохраните настройки.')
         self.start('launch-desktop')
     def start(self,kind,draft=None):
@@ -693,7 +783,8 @@ if __name__=='__main__':
         names=[key for key in ('WAYLAND_DISPLAY','DISPLAY','XAUTHORITY') if os.environ.get(key)]
         if names:
             subprocess.run(['systemctl','--user','import-environment',*names],capture_output=True)
-            for name in CLIENTS:
+            from profile_catalog import ids
+            for name in (*CLIENTS,*ids()):
                 if name in LOCAL_HOSTS:continue
                 state,unit=profile_paths(name)
                 if (state/'proxy').is_file() and control(unit,'is-enabled').returncode==0:

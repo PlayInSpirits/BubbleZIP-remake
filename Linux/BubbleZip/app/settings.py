@@ -10,9 +10,16 @@ NATIVE = (ROOT/'native').exists()
 CLIENTS = {'antigravity':'Antigravity', 'claude':'Claude Code', 'chatgpt':'ChatGPT',
             'herdr':'Herdr App', 'herdrcli':'Herdr TUI'}
 TERMINALS = ('claude','herdrcli')
+from profile_catalog import kind as profile_kind, root as custom_root, ids as custom_ids
 PROFILE = os.environ.get('BUBBLE_PROFILE','antigravity')
+KIND = profile_kind(PROFILE)
 def profile_paths(name):
-    if name not in CLIENTS:raise ValueError('Неизвестный профиль.')
+    if name not in CLIENTS:
+        profile_kind(name)
+        if name not in custom_ids():raise ValueError('Неизвестный профиль.')
+        root=custom_root(); state=root/name
+        if root.is_symlink() or state.is_symlink():raise ValueError('Недопустимый каталог профиля.')
+        return state,'bubblezip-custom-'+name+'.service'
     if name in ('herdr','herdrcli'):return HOME/'.local/share'/('bubblezip-'+name),'bubblezip-'+name+'.service'
     if name=='chatgpt':return HOME/'.local/share/bubblezip-chatgpt','bubblezip-chatgpt.service'
     if name=='claude':

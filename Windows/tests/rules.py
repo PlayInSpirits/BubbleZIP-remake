@@ -1,5 +1,8 @@
 """Simulate Sandboxie configuration commands without touching Windows."""
-import sandbox as s,sys
+import os,tempfile,sys
+tmp=tempfile.TemporaryDirectory()
+os.environ["PROGRAMDATA"]=tmp.name
+import sandbox as s
 values={}
 def ini(op,section,key,*args):
     k=(section,key)

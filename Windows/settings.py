@@ -12,9 +12,19 @@ TERMINALS = ('claude','zcodecli','herdrcli')
 PROFILE=os.environ.get('BUBBLE_PROFILE','antigravity')
 PROFILES={'antigravity':37461,'claude':37462,'chatgpt':37463,'zcode':37464,'herdr':37465,'herdrcli':37466,'zcodecli':37467}
 DATA=Path(os.environ.get('PROGRAMDATA',HOME))/'BubbleZip'/'profiles'
+def profile_ports():
+    from profile_catalog import ports
+    return {**PROFILES,**ports()}
+def profile_kind(name):
+    from profile_catalog import kind
+    return kind(name)
+def profile_port(name):
+    if name in PROFILES:return PROFILES[name]
+    return profile_ports()[name]
 def profile_paths(name):
-    if name not in PROFILES:raise ValueError('Неизвестный профиль')
-    return DATA/name,name
+    from profile_catalog import safe_path
+    if name not in PROFILES and name!='t3':profile_kind(name)
+    return safe_path(DATA/name),name
 STATE,UNIT=profile_paths(PROFILE)
 def menu_path(state):
     return state/'subscription.json'

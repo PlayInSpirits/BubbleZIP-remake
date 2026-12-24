@@ -1,12 +1,14 @@
 # BubbleZIP-remake
 
-**[Скачать BubbleZip v1.7 для Linux, Windows и macOS](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.7)**
+**[Скачать BubbleZip v1.8 для Linux, Windows и macOS](https://github.com/PlayInSpirits/BubbleZIP-remake/releases/tag/v1.8)**
 
-В BubbleZip 1.7 панель подстраивается под размер окна и масштаб экрана. Поиск приложений и команд позволяет отфильтровать список по пути. Для Claude Desktop и Claude Code появились отдельные поля и кнопки запуска. Сохранённый путь Claude Code остаётся у CLI.
+В BubbleZip 1.8 можно создать несколько профилей одного агента кнопкой «+». Для каждого профиля отдельно задаются подключение, страна, DNS, язык и пути к приложению и команде.
 
-В Linux для Claude Desktop нужен Wayland. Обновлена изоляция настроек профилей. В Windows и macOS изменение маршрутов агентов блокируется, пока работает Herdr или ZCode.
+В T3 Code, Herdr App и Herdr TUI можно выбрать свой профиль для каждого агента. После смены выбора перезапустите оболочку. Если выбранный маршрут не настроен, BubbleZip не подставляет основной профиль.
 
-Доступны Linux x86-64, Windows x64 и macOS для Intel и Apple Silicon. Сборки Windows и macOS экспериментальные. На Linux проверены интерфейс и сетевые сценарии с заглушками. Нативная установка на Windows и macOS и работа с реальными аккаунтами не проверялись.
+Для Codex можно выбрать отдельный CODEX_HOME. Два профиля с одними данными авторизации по-прежнему используют один аккаунт.
+
+Доступны Linux x86-64, Windows x64 и macOS Intel/Apple Silicon. В Windows после смены профиля примените правила Sandboxie. Реальную сетевую изоляцию версии 1.8 на Windows и macOS пока не проверяли.
 
 В Linux с v1.5 окна Herdr и T3 работают без внешнего доступа. Профили ZCode и ZCode CLI убраны из панели Linux. При обновлении BubbleZip отключает прежние службы этих оболочек и сохраняет данные. Если вам нужен ZCode, оставайтесь на v1.4.
 

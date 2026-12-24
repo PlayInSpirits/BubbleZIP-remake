@@ -50,5 +50,25 @@ class Selection(unittest.TestCase):
         self.assertIn(str(target/'agy'),discover('antigravity',True))
         self.assertIn(str(target/'claude'),discover('claude',True))
         self.assertFalse(marker.exists())
+    def test_codex_custom_auth_directory_action(self):
+        from PyQt6.QtWidgets import QFileDialog
+        home=Path.home()/'custom profile'
+        home.mkdir(exist_ok=True)
+        (home/'auth.json').write_text('FAKE-CREDENTIAL');(home/'auth.json').chmod(0o600)
+        self.select('ChatGPT')
+        def pick():
+            m=app.activePopupWidget()
+            for a in m.actions():
+                if a.text()=='Выбрать каталог авторизации Codex…':
+                    QTest.mouseClick(m,Qt.MouseButton.LeftButton,pos=m.actionGeometry(a).center())
+                    return
+            m.close()
+        with patch('codex_profiles.executable',return_value=Path('/usr/bin/true')),patch.object(QFileDialog,'getExistingDirectory',return_value=str(home)):
+            QTimer.singleShot(30,pick)
+            self.panel.detect(cli=True)
+        launcher=Path(self.panel.agentcli.text())
+        self.assertTrue(launcher.is_file())
+        self.assertIn(str(home),launcher.read_text())
+        self.assertNotIn('FAKE-CREDENTIAL',launcher.read_text())
 del Base
 if __name__=='__main__':unittest.main()

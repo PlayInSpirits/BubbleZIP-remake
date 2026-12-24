@@ -19,7 +19,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
-from settings import STATE, PROFILE, TERMINALS, SUBSCRIPTIONS
+from settings import STATE, PROFILE, KIND, TERMINALS, SUBSCRIPTIONS, custom_root, custom_ids
 from connection import adapter, dns_args
 SECRET = STATE / 'proxy'
 from settings import read, validate
@@ -95,18 +95,19 @@ def desktop_session(command):
 
 def client_command(desktop=False):
     if desktop:
-        if PROFILE!='claude':raise ValueError('Claude Desktop profile required')
+        if KIND!='claude':raise ValueError('Claude Desktop profile required')
         from installation import desktop_executable
         return [str(desktop_executable()),'--lang='+LANGUAGE,'--ozone-platform='+('wayland' if os.environ.get('WAYLAND_DISPLAY') else 'x11'),'--user-data-dir='+str(STATE/'desktop-app')]
-    if PROFILE in TERMINALS:
+    if KIND in TERMINALS:
         terminal=next((x for x in ('foot','kitty','alacritty','xterm') if shutil.which(x) and (x!='foot' or os.environ.get('WAYLAND_DISPLAY'))),None)
         if terminal is None:
             sys.exit('Install foot, kitty or alacritty')
-        command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + launch_args(PROFILE,executable())
+        command=[terminal] + (['-e'] if terminal in ('alacritty','xterm') else []) + launch_args(KIND,executable())
     else:
         binary=executable()
         # Sandbox launchers own their user-data directory inside the nested home.
-        if PROFILE=='chatgpt' and binary.parent==HOME/'.local/bin' and binary.name.startswith('chatgpt-'):
+        from sandbox_scope import limits
+        if KIND=='chatgpt' and ((binary.parent==HOME/'.local/bin' and binary.name.startswith('chatgpt-')) or limits(binary)):
             return [str(binary)]
         command=[str(binary), '--lang='+LANGUAGE, '--ozone-platform='+os.environ.get('ELECTRON_OZONE_PLATFORM_HINT','wayland'),
                  '--user-data-dir='+str(STATE/'app')]
@@ -335,6 +336,13 @@ def mask_other_profiles(args,state,secret):
     # proxy files. A profile configured later must remain invisible to this
     # namespace even when settings are atomically replaced on the host.
     from settings import profile_paths
+    from profile_catalog import initialize
+    control=initialize()
+    args.extend(['--ro-bind',str(control),str(control)])
+    root=custom_root()
+    if root.is_symlink():raise ValueError('Недопустимый каталог профилей.')
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    args.extend(['--tmpfs',str(root)])
     known={profile_paths(p)[0] for p in route_guard.PROFILES} | {
         HOME/'.local/share/antigravity-bubble',HOME/'.local/share/bubblezip'}
     known.update(d for d in (HOME/'.local/share').glob('bubblezip-*') if (d/'proxy').is_file())
@@ -406,7 +414,8 @@ async def connected(mode,folder,proxy):
     args.extend(['--tmpfs',str(SUBSCRIPTIONS)])
     mask_other_profiles(args,STATE,SECRET)
     mask_current_profile(args,STATE,folder,cfg)
-    claude_desktop=PROFILE=='claude' and mode=='app' and sys.argv[2:3]==['claude-desktop']
+    args.extend(['--remount-ro',str(custom_root())])
+    claude_desktop=KIND=='claude' and mode=='app' and sys.argv[2:3]==['claude-desktop']
     if claude_desktop:
         runtime=Path(env.get('XDG_RUNTIME_DIR',''));display=env.get('WAYLAND_DISPLAY','')
         if not runtime.is_absolute() or not display or Path(display).name!=display or not (runtime/display).is_socket():
@@ -416,14 +425,14 @@ async def connected(mode,folder,proxy):
             (STATE/name).mkdir(mode=0o700,exist_ok=True)
         for key in ('ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN'):
             env.pop(key,None)
-    if PROFILE=='chatgpt' and mode in ('app','standby','browser'):
+    if KIND=='chatgpt' and mode in ('app','standby','browser'):
         env.update(XDG_CONFIG_HOME=str(STATE/'config'),XDG_CACHE_HOME=str(STATE/'cache'),
                    CODEX_HOME=str(STATE/'codex'),XDG_DATA_HOME=str(STATE/'data'))
         for name in ('config','cache','codex','data','app'):
             (STATE/name).mkdir(mode=0o700,exist_ok=True)
         for key in ('OPENAI_API_KEY','CODEX_API_KEY','CODEX_CLI_PATH','CODEX_APP_SERVER_URL'):
             env.pop(key,None)
-    if PROFILE in ('claude','chatgpt'):
+    if KIND in ('claude','chatgpt'):
         args.extend(['--unshare-ipc','--tmpfs','/dev/shm'])
         for key in ('SSH_AGENT_PID','TMUX','STY','DOCKER_HOST','GPG_AGENT_INFO','DBUS_STARTER_ADDRESS','HYPRLAND_INSTANCE_SIGNATURE'):
             env.pop(key,None)
@@ -475,7 +484,7 @@ async def connected(mode,folder,proxy):
                 args.extend(['--ro-bind',auth,'/run/bubble.xauth'])
                 env['XAUTHORITY']='/run/bubble.xauth'
             env.update(DISPLAY=display,ELECTRON_OZONE_PLATFORM_HINT='x11')
-        if PROFILE!='claude' and mode in ('app', 'standby'):
+        if KIND!='claude' and mode in ('app', 'standby'):
             pulse = runtime / 'pulse' / 'native'
             args.extend(['--ro-bind-try', str(pulse), str(pulse)])
         if mode == 'app':
@@ -526,7 +535,7 @@ async def run_session(mode, args, env, listener, server, port, token):
                 channel.connect(address if not address.startswith('@') else chr(0)+address[1:])
                 channel.sendall(b'READY=1')
             clicks = asyncio.create_task(handle_clicks(control, requested, running))
-            session = asyncio.create_task(wait_for_windows(child) if PROFILE=='antigravity' and os.environ.get(
+            session = asyncio.create_task(wait_for_windows(child) if KIND=='antigravity' and os.environ.get(
                 'HYPRLAND_INSTANCE_SIGNATURE') else child.wait())
             done, _ = await asyncio.wait([clicks, session, watcher], return_when=asyncio.FIRST_COMPLETED)
             if session in done:
@@ -541,7 +550,7 @@ async def run_session(mode, args, env, listener, server, port, token):
                 await asyncio.wait([session, clicks], return_when=asyncio.FIRST_COMPLETED)
                 return 1
             return clicks.result()
-        if mode == 'app' and PROFILE == 'antigravity' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        if mode == 'app' and KIND == 'antigravity' and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
             return await wait_for_windows(child)
         return await child.wait()
     finally:
@@ -562,7 +571,7 @@ if __name__ == '__main__':
         inside()
     else:
         desktop_guard=update_guard=None
-        if PROFILE=='claude' and sys.argv[1:3]==['app','claude-desktop']:
+        if KIND=='claude' and sys.argv[1:3]==['app','claude-desktop']:
             from installation import desktop_lock
             from updater import lease
             update_guard=lease();desktop_guard=desktop_lock() if update_guard else None

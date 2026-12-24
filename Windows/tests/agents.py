@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
     import agent_route as routes,route_guard as guard,service,settings
     assert len(set(settings.PROFILES.values()))==7
     for name in routes.HOSTS:
-        assert set(routes.allowed_ports(name)) == {settings.PROFILES[name],37461,37462,37463}
+        assert set(routes.allowed_ports(name)) == ({settings.PROFILES[name]} if name!='t3' else set())
     for name in routes.AGENTS.values():
         assert routes.allowed_ports(name)==[settings.PROFILES[name]]
     key,cert=root/'key',root/'cert'

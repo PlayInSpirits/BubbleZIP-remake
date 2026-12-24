@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, parse_qsl
 
-from settings import write
+from settings import write, custom_ids
 
 PROFILES = ('antigravity', 'claude', 'chatgpt', 'herdr', 'herdrcli')
 DIRECTORY = Path.home() / '.local/state/bubblezip-routes'
@@ -59,13 +59,13 @@ def load():
 
 def require(profile, key, country):
     db = load()
-    if (profile not in PROFILES or db['profiles'].get(profile, {}).get('id') != key
+    if (profile not in PROFILES+custom_ids() or db['profiles'].get(profile, {}).get('id') != key
             or db['countries'].get(key) != country or country == 'RU'):
         raise Blocked('Сначала проверьте и сохраните этот прокси в BubbleZip.')
 
 
 def record(profile, key, country, ip_hash, *, enroll=False):
-    if (profile not in PROFILES or not re.fullmatch('[A-Z]{2}', country)
+    if (profile not in PROFILES+custom_ids() or not re.fullmatch('[A-Z]{2}', country)
             or country in ('XX', 'ZZ', 'T1') or not re.fullmatch('[0-9a-f]{64}', ip_hash)
             or not re.fullmatch('[0-9a-f]{64}', key)):
         raise Blocked('Не удалось определить страну выхода. Запуск заблокирован.')

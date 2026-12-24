@@ -4,58 +4,87 @@ from settings import *
 from bubble import ensure,python,hidden,running
 from installation import executable,desktop_executable
 from sandbox import SB,box,verify
+from agent_route import HOSTS,AGENTS,snapshot
+from profile_catalog import acquire,KINDS
 
-def main():
-    import route_guard
-    if sys.argv[1]=='save':
-        from PyQt6.QtCore import QLockFile
-        from agent_route import HOSTS,AGENTS
-        names={PROFILE,*HOSTS} if PROFILE in AGENTS.values() else {PROFILE}
-        save_locks=[]
-        for name in sorted(names):
-            state=profile_paths(name)[0]
-            state.mkdir(parents=True,exist_ok=True)
-            lock=QLockFile(str(state/'client.lock'))
-            lock.setStaleLockTime(0)
-            if not lock.tryLock(0):raise ValueError('Сначала закройте этот клиент и Herdr/ZCode Bubble.')
-            save_locks.append(lock)
-        cfg=route_guard.save()
-    else:cfg=read()
-    route_guard.require(cfg)
-    validate(cfg)
-    mode=sys.argv[1]
-    if mode in ('save','appearance'):
-        from shortcut import sync
-        try:
-            sync(PROFILE,cfg['country'])
-            if PROFILE=='claude':sync(PROFILE,cfg['country'],desktop=True)
-        except OSError:raise ValueError('Профиль записан. Не удалось обновить ярлык в меню «Пуск».')
-        note=''
-        if PROFILE=='antigravity':
-            from localize import apply
-            note=apply(sys.argv[3]=='ru')
-        ensure(PROFILE)
-        return 'Профиль и ярлык в меню «Пуск» обновлены. '+note
-    ensure(PROFILE)
-    verify(PROFILE)
-    start=[SB/'Start.exe','/box:'+box(PROFILE),'/wait']
-    port=str(PROFILES[PROFILE])
-    result=subprocess.run([*start,python,'-B',ROOT/'probe.py',port,cfg['country']],
-                          creationflags=hidden,timeout=45)
+def guarded_probe(profile):
+    verify(profile)
+    if profile=='t3':
+        rows=snapshot(profile)
+        args=['local',rows.encode().hex()]
+    else:
+        cfg=read(profile_paths(profile)[0])
+        ensure(profile)
+        args=[str(profile_port(profile)),cfg['country']]
+    start=[SB/'Start.exe','/box:'+box(profile),'/wait']
+    result=subprocess.run([*start,python,'-B',ROOT/'probe.py',*args],creationflags=hidden,timeout=90 if profile=='t3' else 45)
     if result.returncode!=47:
         raise ValueError({11:'Нет подтверждения WFP у процесса или потомка. Перезагрузите Windows.',14:'Нет подтверждения блокировки. Запуск отменён.',12:'Есть прямой выход в сеть!',13:'Страна выхода не совпадает.'}.get(result.returncode,'Проверка Sandboxie или ipinfo.io не пройдена.'))
-    if mode=='check':
-        return 'Выход '+cfg['country']+'. Прямые TCP-проверки IPv4 и IPv6 не прошли. Служба не отключалась.'
-    if mode not in ('launch','launch-desktop') or (mode=='launch-desktop' and PROFILE!='claude'):raise ValueError('Неизвестная команда')
-    if running(PROFILE):raise ValueError('Клиент уже работает.')
-    client=desktop_executable() if mode=='launch-desktop' else executable()
+    return True
+
+def sync_rules():
+    # Requested by explicit click; elevation handled by Windows UAC. No shell
+    # concatenation of profile paths/labels.
+    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    argv=subprocess.list2cmdline(['-B',str(ROOT/'sandbox.py'),'--sync-catalog'])
+    cmd="$ErrorActionPreference='Stop'; $p=Start-Process -FilePath $env:BZ_PY -ArgumentList $env:BZ_ARGS -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
+    result=subprocess.run([ps,'-NoProfile','-NonInteractive','-Command',cmd],env=dict(os.environ,BZ_PY=str(python),BZ_ARGS=argv),creationflags=hidden,timeout=180)
+    if result.returncode:raise ValueError('Правила Sandboxie не обновлены. Запуск остаётся заблокирован.')
+    return 'Правила Sandboxie применены; перед запуском BubbleZip ещё раз их проверит.'
+
+def main():
+    mode=sys.argv[1]
+    if mode=='rules':return sync_rules()
+    base=profile_kind(PROFILE)
+    if PROFILE=='t3':
+        if mode=='save-host':
+            with_host=acquire(STATE/'client.lock')
+            try:
+                from t3_host import valid_binary
+                path=json.load(sys.stdin)['client']
+                if not valid_binary(path):raise ValueError('Выберите настоящий T3 Code Desktop EXE.')
+                write(CONFIG,json.dumps({'client':path}))
+                from shortcut import sync
+                sync('t3','LOCAL')
+            finally:with_host.unlock()
+            return 'Путь T3 сохранён. Примените правила Sandboxie.'
+        if mode not in ('check-host','launch-host'):raise ValueError('Неизвестный режим T3.')
+        guarded_probe(PROFILE)
+        if mode=='check-host':return 'WFP и ограничения прямых TCP/UDP проверены; доступ только к выбранным брокерам.'
+        if running(PROFILE):raise ValueError('T3 уже работает.')
+        client=executable(PROFILE)
+    else:
+        import route_guard
+        if mode=='save':
+            names={PROFILE,*HOSTS} if base in KINDS else {PROFILE}
+            save_locks=[acquire(profile_paths(name)[0]/'client.lock') for name in sorted(names)]
+            cfg=route_guard.save()
+        else:cfg=read()
+        route_guard.require(cfg);validate(cfg)
+        if mode in ('save','appearance'):
+            from shortcut import sync
+            try:
+                sync(PROFILE,cfg['country'])
+                if base=='claude':sync(PROFILE,cfg['country'],desktop=True)
+            except OSError:raise ValueError('Профиль записан. Не удалось обновить ярлык.')
+            note=''
+            if PROFILE=='antigravity':
+                from localize import apply
+                note=apply(sys.argv[3]=='ru')
+            ensure(PROFILE)
+            return 'Профиль сохранён. Примените новые правила Sandboxie перед запуском. '+note
+        guarded_probe(PROFILE)
+        if mode=='check':return 'Выход '+cfg['country']+'. Прямые TCP/UDP проверки IPv4/IPv6 заблокированы.'
+        if mode not in ('launch','launch-desktop') or (mode=='launch-desktop' and base!='claude'):raise ValueError('Неизвестная команда')
+        if running(PROFILE):raise ValueError('Клиент уже работает.')
+        client=desktop_executable(profile=PROFILE) if mode=='launch-desktop' else executable(PROFILE)
     cmd=[str(ROOT/'runtime/pythonw.exe'),'-B',str(ROOT/'monitor.py'),PROFILE,str(client)]
     if mode=='launch-desktop':cmd.append('desktop')
     subprocess.Popen(cmd,creationflags=hidden,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     import time
     for _ in range(50):
         time.sleep(.1)
-        if running(PROFILE):return 'Выход '+cfg['country']+' проверен. Запуск в Sandboxie запрошен.'
+        if running(PROFILE):return 'Проверка пройдена. Запуск в Sandboxie запрошен; дождитесь окна клиента.'
     raise ValueError('Не удалось запустить клиент.')
 if __name__=='__main__':
     shortcut='--shortcut' in sys.argv
@@ -66,7 +95,7 @@ if __name__=='__main__':
         if not guard:raise ValueError('Идёт обновление BubbleZip.')
         message=main()
         if not shortcut:print(message)
-    except (ValueError,OSError,subprocess.SubprocessError) as e:
+    except (ValueError,OSError,subprocess.SubprocessError,KeyError) as e:
         message=str(e) if isinstance(e,ValueError) else 'Ошибка запуска. Проверьте службу, путь и права.'
         if shortcut:
             import ctypes

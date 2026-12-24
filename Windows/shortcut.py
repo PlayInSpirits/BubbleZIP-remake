@@ -1,13 +1,13 @@
 """Per-user Start menu links via IShellLinkW and IPersistFile."""
 import ctypes as c
 from ctypes import wintypes as w
-import os,subprocess,tempfile,uuid
+import os,subprocess,tempfile,uuid,re
 from contextlib import contextmanager
 from pathlib import Path
 from settings import ROOT
 from installation import executable,desktop_executable
 
-NAMES={'antigravity':'Antigravity','claude':'Claude Code','chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI'}
+NAMES={'t3':'T3 Code','antigravity':'Antigravity','claude':'Claude Code','chatgpt':'ChatGPT','zcode':'ZCode','herdr':'Herdr App','herdrcli':'Herdr TUI','zcodecli':'ZCode CLI'}
 P=c.c_void_p
 S=c.c_wchar_p
 
@@ -54,15 +54,19 @@ def inspect(path):
         return args,desc,buf.value
 
 def sync(profile,country,*,desktop=False):
-    if desktop and profile!='claude':raise ValueError('desktop profile')
+    from settings import profile_kind
+    from profile_catalog import label
+    if desktop and profile_kind(profile)!='claude':raise ValueError('desktop profile')
     folder=programs()
     folder.mkdir(parents=True,exist_ok=True)
-    name=('Claude Desktop' if desktop else NAMES[profile])+' Bubble'
+    name=('Claude Desktop' if desktop else NAMES.get(profile,label(profile)))+' Bubble'
+    if profile not in NAMES:
+        name=re.sub(r'[<>:"/\\|?*]+','_',name).strip(' .')+' '+profile.rsplit('-',1)[1][:8]
     dest=folder/f'{name} ({country}).lnk'
     target=ROOT/'runtime/pythonw.exe'
-    args=subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),'launch-desktop' if desktop else 'launch',profile,'--shortcut'])
+    args=subprocess.list2cmdline(['-B',str(ROOT/'actions.py'),'launch-host' if profile=='t3' else 'launch-desktop' if desktop else 'launch',profile,'--shortcut'])
     marker='BubbleZip / '+profile+(' desktop' if desktop else '')
-    try:icon=desktop_executable() if desktop else executable(profile)
+    try:icon=desktop_executable(profile=profile) if desktop else executable(profile)
     except FileNotFoundError:icon=target
     with tempfile.TemporaryDirectory() as tmp:
         temp=Path(tmp)/'new.lnk'

@@ -49,6 +49,8 @@ def discover(profile, cli=False, extra=()):
         add(p)
     bins = {Path(s) for s in os.get_exec_path() if os.path.isabs(s)}
     bins.add(home/'.local/bin')
+    if profile=='chatgpt' and cli and sys.platform.startswith('linux'):
+        bins.update((home/'.local/state/omarchy/agent-accounts/bin',home/'.local/share/bubblezip-launchers/bin'))
     if win:
         local = Path(os.environ.get('LOCALAPPDATA',home))
         roots = [local/'Programs',local,Path(os.environ.get('ProgramFiles',r'C:\Program Files'))]
@@ -106,6 +108,13 @@ def discover(profile, cli=False, extra=()):
                 if name.startswith(('antigravity','chatgpt','claude','herdr','t3','codex')):
                     bins.update(sub for sub in entries(folder) if sub.is_dir() and not sub.name.startswith('.'))
     for folder in bins:
+        if cli:
+            for file in entries(folder):
+                title=file.stem.casefold() if win else file.name.casefold()
+                if re.fullmatch(re.escape(names[0])+r'[-_.][a-z0-9][a-z0-9_.-]*',title):add(file)
+        if profile=='chatgpt' and not cli and not win:
+            for file in entries(folder):
+                if re.fullmatch(r'chatgpt-[a-zA-Z0-9_-]+',file.name) and not file.name.endswith(('-launch','-admin')):add(file)
         for name in names:
             add(folder/(name+'.exe' if win else name))
         if folder in roots or folder.parent in roots:
@@ -118,7 +127,7 @@ def discover(profile, cli=False, extra=()):
     return sorted(found,key=str.casefold)
 
 
-def choose(field, paths):
+def choose(field, paths, *, directory=None):
     from PyQt6.QtWidgets import QMenu, QWidgetAction, QLineEdit
     from PyQt6.QtCore import QPoint, Qt
     from PyQt6.QtGui import QFontMetrics
@@ -141,6 +150,7 @@ def choose(field, paths):
         action = menu.addAction(visible.replace('&','&&'))
         action.setToolTip(path)
         actions[action] = path
+    folder_action=menu.addAction('Выбрать каталог авторизации Codex…') if directory else None
     menu.setToolTipsVisible(True)
     def filter_paths(value):
         for action, path in actions.items():
@@ -148,7 +158,9 @@ def choose(field, paths):
     search.textChanged.connect(filter_paths)
     search.setFocus(Qt.FocusReason.PopupFocusReason)
     selected = menu.exec(field.mapToGlobal(QPoint(0,field.height())))
-    if selected in actions:
+    if folder_action is not None and selected is folder_action:
+        directory()
+    elif selected in actions:
         field.setText(actions[selected])
         field.setCursorPosition(0)
     menu.deleteLater()

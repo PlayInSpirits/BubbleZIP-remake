@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as d:
     for profile in s.NAMES:
         a=s.sync(profile,'SG')
         args,desc,icon=s.inspect(a)
-        assert f'launch {profile} --shortcut' in args and Path(icon)==s.executable(profile),(args,icon)
+        assert f"{'launch-host' if profile=='t3' else 'launch'} {profile} --shortcut" in args and Path(icon)==s.executable(profile),(args,icon)
         a.unlink()
         assert s.sync(profile,'SG').exists()
         b=s.sync(profile,'DE')

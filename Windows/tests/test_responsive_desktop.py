@@ -13,14 +13,18 @@ from PyQt6.QtTest import QTest
 import installation,settings
 from updater import VERSION
 app=QApplication(['portable GUI tests']);gui.icon=QIcon(str(gui.ROOT/'icon.svg'))
-assert VERSION=='v1.7'
+assert VERSION=='v1.8'
 with patch.object(gui,'current',return_value=False):
     p=gui.Panel()
     p.timer.stop();p.show();app.processEvents()
-    assert p.windowTitle()=='BubbleZip v1.7'
-    for i,profile in enumerate(gui.CLIENTS):
+    assert p.windowTitle()=='BubbleZip v1.8'
+    from profile_catalog import add
+    for key in ('chatgpt','claude','antigravity'):
+        name='Длинный дополнительный профиль '+key+' 1234567890'
+        named=add(key,name);p.profiles[named]=name;p.selector.addItem(name,named)
+    for i,profile in enumerate(p.profiles):
         p.selector.setCurrentIndex(i);app.processEvents()
-        if profile=='claude':
+        if settings.profile_kind(profile)=='claude':
             assert p.clirow.isVisible() and p.desktopbtn.isVisible()
             assert p.pathlabel.text()=='Путь к Claude Desktop'
             assert p.clilabel.text()=='Путь к CLI Claude Code'
@@ -29,7 +33,7 @@ with patch.object(gui,'current',return_value=False):
         for width,height in [(360,260),(390,640),(480,640),(540,720),(580,720),(600,724),(1024,600),(1920,1080),(480,640)]:
             p.resize(width,height);app.processEvents();app.processEvents()
             content=p.content
-            assert content.width()<=p.scroll.viewport().width(),(profile,width,'content')
+            assert content.width()<=p.scroll.viewport().width(),(profile,width,'content',content.width(),p.scroll.viewport().width(),content.minimumSizeHint().width(),p.compact,p.path_compact)
             assert p.scroll.horizontalScrollBar().maximum()==0
             widgets=[]
             for w in content.findChildren(gui.QWidget):
@@ -66,4 +70,4 @@ with patch.object(gui,'current',return_value=False):
     with patch.object(p,'ready',return_value=True),patch.object(p,'start') as start:
         p.launchbtn.click();start.assert_called_once_with('launch')
     p.grab().save(str(Path.home()/'claude-layout.png'))
-print('7 profiles x 9 sizes, legacy and separate paths, GUI/CLI launch dispatch: OK')
+print('11 profiles x 9 sizes, legacy and separate paths, GUI/CLI launch dispatch: OK')

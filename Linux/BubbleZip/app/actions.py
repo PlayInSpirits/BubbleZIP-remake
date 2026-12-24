@@ -1,7 +1,7 @@
 import os,sys,subprocess,shutil,time,json
 os.environ['BUBBLE_PROFILE']=sys.argv[2] if len(sys.argv)>2 else 'antigravity'
 from pathlib import Path
-from settings import TERMINALS,PROFILE,NATIVE, HOME
+from settings import TERMINALS,PROFILE,KIND,NATIVE, HOME, custom_ids
 from settings import STATE,UNIT,ROOT,SECRET,read,validate,write,proxy_line
 from route_guard import Blocked, identity, record
 
@@ -20,7 +20,12 @@ def checked_save():
     data=json.load(sys.stdin)
     cfg=data['config']
     validate(cfg)
-    if PROFILE=='claude':
+    if PROFILE in custom_ids():
+        choice=cfg.get('client' if KIND=='claude' else 'agent_cli')
+        if not choice or not Path(choice).is_absolute() or not Path(choice).is_file() or not os.access(choice,os.X_OK):
+            raise Blocked('Выберите отдельный CLI для дополнительного профиля.')
+        if KIND!='claude' and not cfg.get('client'):raise Blocked('Укажите путь к приложению.')
+    if KIND=='claude':
         from installation import valid_claude_desktop,valid_binary
         if cfg.get('desktop_client') and not valid_claude_desktop(cfg['desktop_client'],cfg.get('client')):
             raise ValueError('Укажите отдельный исполняемый файл Claude Desktop.')
@@ -76,6 +81,8 @@ def main():
             report='Не удалось обновить перевод или ярлык. Проверьте права и резервную копию.'
         if mode=='appearance':result(report)
     if mode=='save':
+        from profile_units import sync as sync_unit
+        sync_unit(PROFILE)
         from shortcut import sync_t3
         sync_t3()
         if PROFILE!='antigravity':
@@ -86,19 +93,25 @@ def main():
         folder.mkdir(exist_ok=True)
         if shutil.which('localedef') and not (folder/(loc+'.UTF-8')).exists():
             subprocess.run(['localedef','--no-archive','-i',loc,'-f','UTF-8',str(folder/(loc+'.UTF-8'))],capture_output=True,timeout=40)
+        if KIND=='chatgpt':
+            from sandbox_scope import sync
+            sync(cfg.get('client'),unit=UNIT)
+            if subprocess.run(['systemctl','--user','daemon-reload'],capture_output=True,timeout=25).returncode:
+                result('Не удалось применить ограничения запуска ChatGPT.',1)
         if ctl('enable').returncode or ctl('restart').returncode:
             result('Настройки записаны. Служба не запустилась. Проверьте Wayland, TUN и bubblewrap.',1)
         result('Страна выхода '+cfg['country']+' подтверждена. '+(report if PROFILE=='antigravity'
                else 'Настройки сохранены. Можно проверить Kill Switch.'))
     if mode=='launch-desktop':
-        if PROFILE!='claude':result('Этот запуск доступен только для Claude Desktop.',1)
+        if KIND!='claude':result('Этот запуск доступен только для Claude Desktop.',1)
         runtime=Path(os.environ.get('XDG_RUNTIME_DIR',''));display=os.environ.get('WAYLAND_DISPLAY','')
         if not runtime.is_absolute() or not display or Path(display).name!=display or not (runtime/display).is_socket():
             result('Для Claude Desktop через Bubble нужна локальная Wayland-сессия.',1)
         from installation import desktop_executable
         try:desktop_executable()
         except OSError:result('Claude Desktop не найден. Проверьте путь.',1)
-        unit='bubblezip-claude-desktop.service'
+        from profile_units import desktop_unit
+        unit=desktop_unit(PROFILE)
         if subprocess.run(['systemctl','--user','start',unit],capture_output=True,timeout=25).returncode:
             result('Не удалось запустить изолированный Claude Desktop.',1)
         result('Запуск Claude Desktop запрошен. Bubble проверит страну выхода.')
@@ -107,7 +120,7 @@ def main():
         try:binary=executable()
         except OSError:result('Приложение не найдено. Проверьте установку.',1)
         if not valid_binary(PROFILE,binary):result('Проверьте путь к приложению.',1)
-        if PROFILE in TERMINALS and not any(shutil.which(x) for x in (('foot',) if os.environ.get('WAYLAND_DISPLAY') else ())+('kitty','alacritty','xterm')):
+        if KIND in TERMINALS and not any(shutil.which(x) for x in (('foot',) if os.environ.get('WAYLAND_DISPLAY') else ())+('kitty','alacritty','xterm')):
             result('Установите терминал kitty, alacritty, xterm или foot для Wayland.',1)
         if NATIVE and PROFILE=='antigravity':
             if subprocess.call([str(HOME/'Documents/Antigravity-Bubble/launch.sh')]):result('Служба не запустилась.',1)
@@ -124,7 +137,7 @@ if __name__=='__main__':
     guard=updater.lease()
     if not guard:result('Идёт обновление BubbleZip.',1)
     desktop_guard=None
-    if PROFILE=='claude' and sys.argv[1]=='save':
+    if KIND=='claude' and sys.argv[1]=='save':
         from installation import desktop_lock
         try:desktop_guard=desktop_lock()
         except OSError:result('Не удалось заблокировать профиль Claude.',1)
@@ -132,4 +145,4 @@ if __name__=='__main__':
     try:main()
     except Blocked as e:result(str(e),1)
     except (ValueError,TypeError,KeyError):result('Не удалось проверить настройки. Проверьте ссылку и подключение.',1)
-    except (OSError,subprocess.TimeoutExpired):result('Не удалось завершить действие. Проверьте службу и сеть.',1)
+    except (OSError,subprocess.TimeoutExpired,subprocess.CalledProcessError):result('Не удалось завершить действие. Проверьте службу и сеть.',1)

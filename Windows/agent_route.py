@@ -14,43 +14,75 @@ import ssl
 import subprocess
 import sys
 
-from settings import DATA, HOME, PROFILES, ROOT, read
+if __name__=='__main__':os.environ.pop('BUBBLE_PROFILE',None)
+from settings import DATA, HOME, PROFILES, ROOT, read, profile_port, profile_paths, profile_kind
+from profile_catalog import selection, syntax_kind, KINDS, FIRST, LAST
 
-HOSTS = ('zcode', 'zcodecli', 'herdr', 'herdrcli')
+HOSTS = ('zcode', 'zcodecli', 'herdr', 'herdrcli', 't3')
 AGENTS = {'claude':'claude', 'codex':'chatgpt', 'agy':'antigravity'}
 BIN = ROOT/'agent-bin'
 
 
 def allowed_ports(profile):
-    names = [profile]
+    # T3 has no own external route; configured providers only.
+    own=[] if profile=='t3' else [profile_port(profile)]
     if profile in HOSTS:
-        names.extend(AGENTS.values())
-    return [PROFILES[name] for name in names]
+        return sorted(set(own+[row['port'] for row in json.loads(snapshot(profile)).values()]))
+    return own
 
 
 def token(revision):
     return hashlib.sha256(revision).hexdigest()
 
 
-def snapshot():
-    """Run on the panel side. Never copy a proxy password into the guest."""
+def snapshot(host=None):
+    """Only nonsecret route metadata; validated reproducible WFP allow-list."""
     from route_guard import identity, pin
     from service import revision
-    routes = {}
-    for name in AGENTS.values():
+    from codex_accounts import valid_home
+    mapping=selection(host) if host else dict(zip(KINDS,KINDS))
+    routes={}
+    for base,name in mapping.items():
         try:
-            rev = revision(name)
-            folder = DATA/name
-            cfg = read(folder)
-            country = cfg['country']
-            key = identity((folder/'proxy').read_text().strip().splitlines()[-1])
-            pin(key, country)
-            if rev and rev == revision(name):
-                selected=cfg.get('client' if name=='claude' else 'agent_cli') or ''
-                routes[name] = [country, token(rev), selected]
-        except (OSError, ValueError, IndexError, KeyError, TypeError):
+            rev=revision(name)
+            folder=profile_paths(name)[0]
+            cfg=read(folder)
+            country=cfg['country']
+            key=identity((folder/'proxy').read_text().strip().splitlines()[-1])
+            pin(key,country)
+            selected=cfg.get('client' if base=='claude' else 'agent_cli') or ''
+            if name!=base and not selected:continue
+            account=cfg.get('codex_home','') if base=='chatgpt' else ''
+            if account and not valid_home(account):continue
+            if rev and rev==revision(name):
+                routes[base]={'country':country,'token':token(rev),'cli':selected,'profile':name,'port':profile_port(name),'codex_home':account}
+        except (OSError,ValueError,IndexError,KeyError,TypeError):
             continue
-    return json.dumps(routes, separators=(',',':'))
+    return json.dumps(routes,separators=(',',':'))
+
+
+def strip_sensitive(env):
+    for key in ('OPENAI_API_KEY','CODEX_API_KEY','CODEX_APP_SERVER_URL','CODEX_CLI_PATH','ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','GOOGLE_API_KEY','GEMINI_API_KEY','OPENAI_BASE_URL','ANTHROPIC_BASE_URL','ANTHROPIC_CUSTOM_HEADERS','GOOGLE_GEMINI_BASE_URL','GEMINI_BASE_URL','ANTIGRAVITY_BASE_URL','GOOGLE_GENAI_USE_VERTEXAI'):
+        env.pop(key,None)
+
+def auth_env(env,profile,base,selected_home=''):
+    # Separate login roots; never read/copy auth.json. Explicit existing account
+    # choice is respected and checked by metadata, not imported into BubbleZip.
+    root=Path(env.get('LOCALAPPDATA') or HOME/'Library/Application Support')/'BubbleZipClient'/profile
+    root.mkdir(parents=True,exist_ok=True)
+    env['BUBBLE_PROFILE']=profile
+    strip_sensitive(env)
+    if base=='chatgpt':
+        from codex_accounts import valid_home
+        home=valid_home(selected_home) if selected_home else root/'codex'
+        if selected_home and not home:raise ValueError('Выбранная авторизация Codex недоступна.')
+        env['CODEX_HOME']=str(home)
+    if base=='claude':env['CLAUDE_CONFIG_DIR']=str(root/'claude')
+    if base=='antigravity':
+        account=root/'home';account.mkdir(parents=True,exist_ok=True)
+        env['HOME']=str(account)
+        if os.name=='nt':env['USERPROFILE']=str(account)
+    return env
 
 
 def inject(env, routes):
@@ -107,9 +139,13 @@ def verify_exit(port, country, expected):
 
 
 def command(name):
-    profile = AGENTS[name]
-    routes = json.loads(os.environ['BUBBLE_AGENT_ROUTES'])
-    country, expected, selected = routes[profile]
+    base=AGENTS[name]
+    routes=json.loads(os.environ['BUBBLE_AGENT_ROUTES'])
+    row=routes[base]
+    profile,country,expected,selected,port=(row[k] for k in ('profile','country','token','cli','port'))
+    if syntax_kind(profile)!=base or type(port)!=int or (profile==base and port!=PROFILES[base]) or (profile!=base and not FIRST<=port<=LAST):
+        raise ValueError('Некорректный профиль агента.')
+    if profile!=base and not selected:raise ValueError('CLI дополнительного профиля не выбран.')
     env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')}
     paths = [p for p in env.get('PATH','').split(os.pathsep)
              if p and Path(p).is_absolute() and Path(p).resolve() != BIN.resolve()]
@@ -130,13 +166,16 @@ def command(name):
         exe = shutil.which(name + ('.exe' if os.name == 'nt' else ''), path=env['PATH'])
     if not exe or Path(exe).resolve().parent == BIN.resolve():
         raise FileNotFoundError
-    port = PROFILES[profile]
+    if base=='claude':
+        from installation import valid_desktop
+        if valid_desktop(exe):raise ValueError('Выберите Claude CLI, не Desktop.')
     verify_exit(port,country,expected)
     url = 'http://127.0.0.1:' + str(port)
     env.update(HTTP_PROXY=url,HTTPS_PROXY=url,ALL_PROXY=url,http_proxy=url,https_proxy=url,
                all_proxy=url,NO_PROXY='localhost,127.0.0.1',no_proxy='localhost,127.0.0.1',
                NODE_USE_ENV_PROXY='1', BUBBLE_PROFILE=profile)
     env.pop('BUBBLE_AGENT_ROUTES',None)
+    auth_env(env,profile,base,row.get('codex_home',''))
     return exe,env
 
 

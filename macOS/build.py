@@ -22,14 +22,30 @@ if len(sys.argv)>1 and sys.argv[1]=='--reuse-from-installer':
     if reuse.testzip():raise RuntimeError('Previous payload CRC failed.')
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-    for name in ['agent_route.py','route_guard.py','icon.svg','check.svg','chevron-down.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
+    for name in ['profile_catalog.py','route_guard.py','icon.svg','check.svg','chevron-down.svg','ru-2.36.0.zip','LICENSE-antigravity-ru','LICENSE-Xray']:
         z.write(common/name,name)
-    for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py']:
+    for name in ['localize.py','install.py','actions.py','shortcut.py','installation.py','profile_auth.py','codex_accounts.py','probe.py','sandbox_policy.py','t3_host.py']:
         compile((src/name).read_text(),name,'exec')
         z.write(src/name,name)
+    agent=(common/'agent_route.py').read_text()
+    marker="if __name__=='__main__':os.environ.pop('BUBBLE_PROFILE',None)\nfrom settings import DATA, HOME, PROFILES, ROOT, read, profile_port, profile_paths, profile_kind"
+    if marker not in agent:raise RuntimeError('Common agent_route import layout changed.')
+    base_ports=next(line for line in (common/'settings.py').read_text().splitlines() if line.startswith('PROFILES='))
+    # A guest must never import settings/try to read the closed DATA tree.
+    agent=agent.replace(marker,"if __name__=='__main__':\n    os.environ.pop('BUBBLE_PROFILE',None)\n    HOME=Path.home();ROOT=Path(__file__).resolve().parent\n    DATA=HOME/'Library/Application Support/BubbleZip/profiles'\n    "+base_ports+"\nelse:\n    from settings import DATA, HOME, PROFILES, ROOT, read, profile_port, profile_paths, profile_kind")
+    start,end=agent.index('def auth_env('),agent.index('def inject(')
+    agent=agent[:start]+"""def auth_env(env,profile,base,selected_home=''):
+    from profile_auth import environment,client_state
+    updated=environment(profile,base,client_state(profile,HOME),{'codex_home':selected_home},env,cli=True)
+    env.clear();env.update(updated)
+    return env
+
+
+"""+agent[end:]
+    compile(agent,'agent_route.py','exec');z.writestr('agent_route.py',agent)
     z.write(src.parent/'Linux/BubbleZip/app/subscriptions.py','subscriptions.py')
     z.write(src.parent/'Linux/BubbleZip/app/discovery.py','discovery.py')
-    module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac')])
+    module('gui.py',[('в меню «Пуск»','в ~/Applications/BubbleZip'),("path.lower().endswith('.exe')","os.access(path,os.X_OK)"),('os.path.isfile(path)','os.path.exists(path)'),('в Sandboxie','в sandbox-exec'),('Заменяет файлы клиента и отключает его автоматическую проверку обновлений.','Создаёт отдельную локально подписанную копию. Автообновление в ней отключено.'),('BubbleZipPanel','BubbleZipPanelMac'),('Новый профиль без настроек/авторизации. В Windows примените правила Sandboxie после настройки.','Новый профиль без настроек и авторизации.'),('Выбор сохранён. В Windows примените правила Sandboxie; запуск проверит их точное соответствие.','Выбор сохранён. Перезапустите оболочку; запуск проверит выбранные маршруты.'),('Локальный T3. Сохраните путь и примените правила Sandboxie. Нативный запуск экспериментальный.','T3 без собственного прокси. Сохраните путь и выберите профили. Ненастроенные агенты недоступны; нативный запуск экспериментальный.'),('Укажите путь к EXE или к zcode.cjs для ZCode CLI.','Укажите путь к исполняемому файлу либо .app (или zcode.cjs для ZCode CLI).'),("cfg=read(self.state);self.base={'client':cfg['client']};self.drafts.pop(self.profile,None)","cfg=read(self.state);self.base={'client':cfg['client']};self.client.setText(cfg['client']);self.drafts.pop(self.profile,None)")])
     module('settings.py',[("Path(os.environ.get('PROGRAMDATA',HOME))","HOME/'Library/Application Support'")])
     module('connection.py',[("with_name('xray.exe')","with_name('xray')")])
     module('bubble.py',[('allow_reuse_address=False','allow_reuse_address=True'),("python=ROOT/'runtime/python.exe'","python=Path(sys.executable)"),("    from job import contain\n    job=contain()","    import signal\n    signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))")])
@@ -42,11 +58,15 @@ if __name__=='__main__':
 """)
     updater=(common/'updater.py').read_text()
     updater=updater[:updater.index('def busy()')]+"""def busy():
-    names={'antigravity','claude','chatgpt','claude-code','herdr','herdr-app','zcode','herdr-core','zcode-cli'}
+    names={'antigravity','claude','chatgpt','claude-code','claude-desktop','t3','t3code','herdr','herdr-app','zcode','herdr-core','zcode-cli'}
     for cfg in (BASE/'profiles').glob('*/settings.json'):
         data=json.loads(cfg.read_text())
-        for key in ('client','desktop_client'):
+        for key in ('client','desktop_client','agent_cli'):
             if data.get(key):names.add(Path(data[key]).stem.lower())
+        from PyQt6.QtCore import QLockFile
+        lock=QLockFile(str(cfg.parent/'client.lock'));lock.setStaleLockTime(0)
+        if not lock.tryLock(0):return True
+        lock.unlock()
     listing=subprocess.check_output(['/bin/ps','-ax','-o','comm='],text=True,timeout=10)
     return not listing.strip() or any(Path(x.strip()).name.lower() in names for x in listing.splitlines())
 

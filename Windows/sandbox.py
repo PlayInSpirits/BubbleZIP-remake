@@ -2,7 +2,11 @@ from settings import *
 from agent_route import allowed_ports
 import subprocess
 SB=Path(os.environ.get('ProgramFiles',r'C:\Program Files'))/'Sandboxie-Plus'
-def box(name):return 'BubbleZip'+name.capitalize()
+def box(name):
+    if name in PROFILES or name=='t3':return 'BubbleZip'+name.capitalize()
+    from profile_catalog import syntax_kind
+    base=syntax_kind(name)
+    return 'BZ_'+{'chatgpt':'G','claude':'C','antigravity':'A'}[base]+'_'+name.rsplit('-',1)[1]
 def rules(name):
     entries=['*,Allow;Port='+str(port)+';Address=127.0.0.1;Protocol=TCP' for port in allowed_ports(name)]
     return [*entries,'*,Block']
@@ -23,7 +27,7 @@ def verify(name):
                 !=[str(DATA).rstrip(chr(92)+'/').casefold()]):
         raise ValueError('Проверьте правила Sandboxie, WFP и защиту файлов профилей. Запуск заблокирован.')
     drives=ini('query',section,'OpenFilePath')
-    if drives and not set(d.casefold() for d in drives)<=set(d.casefold() for d in local_drives()):
+    if drives and (name not in PROFILES or not set(d.casefold() for d in drives)<=set(d.casefold() for d in local_drives())):
         raise ValueError('Обнаружено неожиданное разрешение доступа к файлам. Запуск заблокирован.')
 def local_drives():
     import ctypes,string
@@ -35,24 +39,36 @@ def local_drives():
 
 def configure():
     import sys
-    drives=list(local_drives()) if '--disks' in sys.argv else []
-    if '--disks' in sys.argv and not drives:raise ValueError('Нет локальных дисков')
-
-    ini('set','GlobalSettings','NetworkEnableWFP','y')
-    for name in PROFILES:
-        b=box(name)
-        if '--new-only' in sys.argv and (name not in ('zcode','herdr','zcodecli','herdrcli') or ini('query',b,'NetworkAccess')):continue
-        ini('set',b,'Enabled','y')
-        ini('set',b,'NetworkAccess',rules(name)[0])
-        for entry in rules(name)[1:]:ini('append',b,'NetworkAccess',entry)
-        ini('set',b,'ClosedFilePath',str(DATA))
-        ini('set',b,'UseRuleSpecificity','y')
-        if drives:ini('set',b,'OpenFilePath',drives[0])
-        elif ini('query',b,'OpenFilePath'):ini('set',b,'OpenFilePath')
-        for drive in drives[1:]:ini('append',b,'OpenFilePath',drive)
-        if sorted(ini('query',b,'OpenFilePath'))!=sorted(drives):
-            raise ValueError('Не удалось проверить доступ к дискам')
-        ini('set',b,'AutoDelete','n')
-        verify(name)
-    subprocess.run([SB/'Start.exe','/reload'],check=True,timeout=15)
+    from profile_catalog import acquire
+    sync='--sync-catalog' in sys.argv or '--new-only' in sys.argv
+    names=tuple(profile_ports())+('t3',)
+    # Never rewrite rules under a running host/client. All managed locks held
+    # until reload and verification finish; no unrelated boxes changed.
+    held=[]
+    try:
+        for name in sorted(names):held.append(acquire(profile_paths(name)[0]/'client.lock'))
+        drives=list(local_drives()) if '--disks' in sys.argv else []
+        if '--disks' in sys.argv and not drives:raise ValueError('Нет локальных дисков')
+        ini('set','GlobalSettings','NetworkEnableWFP','y')
+        for name in names:
+            b=box(name)
+            old_drives=ini('query',b,'OpenFilePath') if sync and name in PROFILES else drives if name in PROFILES else []
+            if name not in PROFILES:old_drives=[]
+            if old_drives and not set(d.casefold() for d in old_drives)<=set(d.casefold() for d in local_drives()):raise ValueError('Недопустимый доступ к дискам.')
+            entries=rules(name)
+            ini('set',b,'Enabled','y')
+            ini('set',b,'NetworkAccess',entries[0])
+            for entry in entries[1:]:ini('append',b,'NetworkAccess',entry)
+            ini('set',b,'ClosedFilePath',str(DATA))
+            ini('set',b,'UseRuleSpecificity','y')
+            if old_drives:ini('set',b,'OpenFilePath',old_drives[0])
+            elif ini('query',b,'OpenFilePath'):ini('set',b,'OpenFilePath')
+            for drive in old_drives[1:]:ini('append',b,'OpenFilePath',drive)
+            if sorted(ini('query',b,'OpenFilePath'))!=sorted(old_drives):raise ValueError('Не удалось проверить доступ к дискам')
+            ini('set',b,'AutoDelete','n')
+            verify(name)
+        subprocess.run([SB/'Start.exe','/reload'],check=True,timeout=15)
+        for name in names:verify(name)
+    finally:
+        for lock in held:lock.unlock()
 if __name__=='__main__':configure()

@@ -70,13 +70,7 @@ class ResponsiveLayout(unittest.TestCase):
                 for label,field in ((p.pathlabel,p.client),(p.clilabel,p.agentcli)):
                     r=label.geometry();r.moveTopLeft(label.mapTo(p.content,QPoint(0,0)))
                     target=field.geometry();target.moveTopLeft(field.mapTo(p.content,QPoint(0,0)))
-                    # At 600px the font metrics can require a stacked layout.
-                    if width == 600 and p.path_compact:
-                        self.assertLess(r.bottom(),target.top())
-                        self.assertEqual(r.left(),target.left())
-                    else:
-                        self.assertLess(r.right(),target.left())
-                        self.assertLessEqual(abs(r.center().y()-target.center().y()),2)
+                    self.assertLess(r.right(),target.left());self.assertLessEqual(abs(r.center().y()-target.center().y()),2)
             p.resize(480,640);app.processEvents()
             self.assertLess(p.pathlabel.mapTo(p.content,QPoint(0,0)).y(),p.client.mapTo(p.content,QPoint(0,0)).y())
 
@@ -99,13 +93,13 @@ class ResponsiveLayout(unittest.TestCase):
         p=self.panel
         for profile,command in [('Antigravity','agy'),('Claude Code','claude code'),('ChatGPT','codex')]:
             self.select(profile)
-            self.assertEqual(p.hint.text(),'Herdr и T3 Code, запущенные через Bubble, используют этот профиль '+command+', если он настроен')
+            self.assertEqual(p.hint.text(),'Herdr и T3 Code, запущенные через Bubble, используют этот профиль '+command+', если он выбран и настроен')
             self.assertTrue(p.hint.wordWrap())
 
     def test_version_title(self):
         import updater
-        self.assertEqual(updater.VERSION,'v1.7')
-        self.assertEqual(self.panel.windowTitle(),'BubbleZip v1.7')
+        self.assertEqual(updater.VERSION,'v1.8')
+        self.assertEqual(self.panel.windowTitle(),'BubbleZip v1.8')
 
     def test_resize_preserves_input(self):
         p=self.panel;self.select('ChatGPT');p.client.setText('/test/длинный путь/codex');p.agentcli.setText('/test/codex-cli')

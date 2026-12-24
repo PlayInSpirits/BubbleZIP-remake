@@ -1,16 +1,18 @@
 import os, re, shutil, fcntl
 from pathlib import Path
-from settings import PROFILE,HOME,CLIENTS,NATIVE,read,profile_paths
+from settings import PROFILE,HOME,CLIENTS,NATIVE,read,profile_paths,profile_kind
 
 def executable(profile=None, *, discover=False):
     if not discover:
         custom=read(profile_paths(profile or PROFILE)[0]).get('client')
+        if profile_kind(profile or PROFILE)!=(profile or PROFILE) and not custom:
+            raise FileNotFoundError('Укажите путь к приложению дополнительного профиля.')
         if custom:
             path=Path(custom)
             if path.is_absolute() and path.is_file() and valid_binary(profile or PROFILE,path):
                 return path
             raise FileNotFoundError('Проверьте путь к приложению')
-    name=profile or PROFILE
+    name=profile_kind(profile or PROFILE)
     if name in ('herdr','herdrcli'):
         binary={'herdr':'herdr-app','herdrcli':'herdr'}[name]
         label=CLIENTS[name]
@@ -19,11 +21,11 @@ def executable(profile=None, *, discover=False):
         for p in paths:
             if p and Path(p).is_file() and valid_binary(name,Path(p)):return Path(p).absolute()
         raise FileNotFoundError('Укажите путь к '+label)
-    if (profile or PROFILE)=='chatgpt':
+    if name=='chatgpt':
         for name in [Path('/usr/lib/chatgpt/ChatGPT'),shutil.which('chatgpt'),Path('/opt/ChatGPT/ChatGPT')]:
             if name and Path(name).is_file() and os.access(name,os.X_OK):return Path(name)
         raise FileNotFoundError('Установите ChatGPT')
-    if (profile or PROFILE)=='claude':
+    if name=='claude':
         for name in [HOME/'.local/bin/claude',Path('/usr/bin/claude'),shutil.which('claude')]:
             if name and valid_binary('claude',Path(name)):
                 return Path(name)
@@ -58,8 +60,8 @@ def valid_claude_desktop(path, cli=None):
     except OSError:return False
 
 
-def desktop_executable(*, discover=False):
-    cfg=read(profile_paths('claude')[0]); cli=cfg.get('client')
+def desktop_executable(*, discover=False, profile=None):
+    cfg=read(profile_paths(profile or (PROFILE if profile_kind(PROFILE)=='claude' else 'claude'))[0]); cli=cfg.get('client')
     custom=cfg.get('desktop_client')
     if custom and not discover:
         if valid_claude_desktop(custom,cli):return Path(custom)
@@ -72,10 +74,10 @@ def desktop_executable(*, discover=False):
     raise FileNotFoundError('Установите Claude Desktop или укажите его путь')
 
 
-def desktop_lock():
+def desktop_lock(profile=None):
     # Hold the same lock for the entire Desktop session and for a profile save.
     # It prevents replacing a live Desktop session's route configuration.
-    state=profile_paths('claude')[0];state.mkdir(mode=0o700,parents=True,exist_ok=True)
+    state=profile_paths(profile or (PROFILE if profile_kind(PROFILE)=='claude' else 'claude'))[0];state.mkdir(mode=0o700,parents=True,exist_ok=True)
     fd=os.open(state/'desktop-session.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     lock=os.fdopen(fd,'r+b')
     try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -84,7 +86,7 @@ def desktop_lock():
 
 
 def valid_binary(profile,path):
-    return path.is_file() and os.access(path,os.X_OK) and not (profile=='claude' and valid_claude_desktop(path))
+    return path.is_file() and os.access(path,os.X_OK) and not (profile_kind(profile)=='claude' and valid_claude_desktop(path))
 
 def launch_args(name,binary):
     args=[str(binary)]

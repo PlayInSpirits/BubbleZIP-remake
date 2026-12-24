@@ -1,4 +1,4 @@
-from settings import HOME, ROOT, NATIVE, profile_paths, read, validate
+from settings import HOME, ROOT, NATIVE, profile_paths, read, validate, profile_kind,custom_ids
 from pathlib import Path
 import tempfile, os, re, subprocess
 
@@ -62,19 +62,26 @@ def saved_region(profile):
         return '—'
 
 def sync_t3():
-    labels=[label+' '+saved_region(p) for label,p in [('Codex','chatgpt'),('Claude','claude'),('agy','antigravity')]]
+    from profile_catalog import selection, label as profile_label
+    mapping=selection('t3')
+    labels=[name+(' '+profile_label(mapping[p]) if mapping[p]!=p else '')+' '+saved_region(mapping[p]) for name,p in [('Codex','chatgpt'),('Claude','claude'),('agy','antigravity')]]
     add_shortcut('t3','T3 Code Bubble Multi ('+' / '.join(labels)+')',ROOT/'t3_host.py',['--shortcut'],True)
 
 def sync_profile(profile):
     if profile=='antigravity':return sync(refresh=True)
-    label={'chatgpt':'ChatGPT','herdr':'Herdr App','herdrcli':'Herdr TUI','claude':'Claude Code'}[profile]
+    from profile_catalog import label as profile_label
+    label={'herdr':'Herdr App','herdrcli':'Herdr TUI'}.get(profile,profile_label(profile))
+    kind=profile_kind(profile)
     if profile in ('herdr','herdrcli'):
-        return add_shortcut(profile,label+' Bubble Multi',ROOT/'herdr_host.py',['--host',profile],True)
+        from profile_catalog import selection
+        mapping=selection(profile)
+        suffix=' / '.join(profile_label(mapping[k])+' '+saved_region(mapping[k]) for k in mapping) if any(k!=v for k,v in mapping.items()) else ''
+        return add_shortcut(profile,label+' Bubble Multi'+(' ('+suffix+')' if suffix else ''),ROOT/'herdr_host.py',['--host',profile],True)
     cfg=read(profile_paths(profile)[0])
     validate(cfg)
-    add_shortcut(profile,('Claude Code CLI' if profile=='claude' else label)+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch',profile],False)
-    if profile=='claude':
-        add_shortcut('claude-desktop','Claude Desktop Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch-desktop','claude'],False)
+    add_shortcut(profile,(label+' CLI' if kind=='claude' else label)+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch',profile],False)
+    if kind=='claude':
+        add_shortcut(profile+'-desktop',('Claude Desktop' if profile=='claude' else label+' Desktop')+' Bubble ('+cfg['country']+')',ROOT/'actions.py',['launch-desktop',profile],False)
 
 def sync(refresh=False):
     cfg=read(profile_paths('antigravity')[0])
@@ -104,7 +111,7 @@ Terminal=false
 if __name__=='__main__':
     sync()
     sync_t3()
-    for profile in ('claude','chatgpt','herdr','herdrcli'):
+    for profile in ('claude','chatgpt','herdr','herdrcli')+custom_ids():
         if profile in ('herdr','herdrcli') or (profile_paths(profile)[0]/'proxy').is_file():sync_profile(profile)
     for name in ('bubblezip-client','bubblezip-setup'):
         path=HOME/'.local/share/applications'/(name+'.desktop')

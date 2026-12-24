@@ -1,6 +1,6 @@
 import hashlib,ipaddress,json,os,re,ssl,http.client,sys,tempfile
 from urllib.parse import unquote,urlsplit,parse_qsl
-from settings import DATA,PROFILE,SECRET,CONFIG,write,validate,proxy_line
+from settings import DATA,PROFILE,SECRET,CONFIG,write,read,validate,proxy_line,profile_kind
 from connection import adapter
 from bubble import via
 
@@ -52,7 +52,11 @@ def save():
     draft=json.load(sys.stdin)
     line=proxy_line(draft['line'])
     cfg=draft['config']
+    old=read()
     validate(cfg)
+    if cfg.get('codex_home'):
+        from codex_accounts import valid_home
+        if profile_kind(PROFILE)!='chatgpt' or not valid_home(cfg['codex_home']):raise ValueError('Некорректный CODEX_HOME.')
     with tempfile.TemporaryDirectory() as tmp:
         from pathlib import Path
         secret=Path(tmp)/'candidate'
@@ -67,6 +71,9 @@ def save():
                     if reply.status!=200:raise ValueError('Не удалось проверить страну.')
                     country=reply.read(64).decode('ascii').strip()
     pin(identity(line),country,True)
+    if country!=old.get('country') and cfg['zone']==old.get('zone'):
+        if country=='DE':cfg['zone']='Europe/Berlin'
+        if country=='SG':cfg['zone']='Asia/Singapore'
     cfg['country']=country
     write(SECRET,line)
     write(CONFIG,json.dumps(cfg))

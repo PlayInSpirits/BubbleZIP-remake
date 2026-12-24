@@ -13,15 +13,31 @@ def query():
     return subprocess.run([sc,'query',NAME],capture_output=True)
 def halt():
     if query().returncode==0:
-        subprocess.run([sc,'stop',NAME],capture_output=True)
+        result=subprocess.run([sc,'stop',NAME],capture_output=True)
+        if result.returncode and b'STOPPED' not in query().stdout:raise RuntimeError('Failed to stop BubbleZipEngine.')
         for _ in range(50):
             if b'STOPPED' in query().stdout:return
             time.sleep(.4)
         raise RuntimeError('Stop BubbleZipEngine in services.msc and try again.')
+def preflight():
+    import updater
+    from settings import profile_ports
+    from bubble import running
+    if '--update' in sys.argv:
+        if not updater.updating():raise RuntimeError('Update guard is not held')
+        lease=None
+    else:
+        lease=updater.lease(True)
+        if not lease:raise RuntimeError('Close all running BubbleZip clients before installation.')
+    if updater.busy() or any(running(name) for name in (*profile_ports(),'t3')):
+        if lease:lease.close()
+        raise RuntimeError('Close all BubbleZip clients/hosts before installation.')
+    return lease
 def main():
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise RuntimeError('Right-click Setup.cmd and select Run as administrator.')
     if '--remove' in sys.argv:
+        active_gate=preflight()
         halt()
         if query().returncode==0:run(sc,'delete',NAME)
         menu.unlink(missing_ok=True)
@@ -32,7 +48,7 @@ def main():
     if ROOT==base:raise RuntimeError('Run from a separate extracted folder.')
     print('BubbleZip: one user / PC. Close the panel and all Bubble clients.')
     print('Installs an automatic LocalService service, enables Sandboxie WFP globally')
-    print('and sets rules for BubbleZipAntigravity, BubbleZipClaude, BubbleZipChatgpt, BubbleZipZcode, BubbleZipHerdr and CLI boxes.')
+    print('and sets rules for managed base, named agent and T3 local boxes.')
     print('The current Windows user will manage profiles. Existing profiles are kept.')
     if '--wizard' not in sys.argv and input('Type YES to continue: ').strip()!='YES':return
     if (DATA/'panel.lock').exists():
@@ -40,9 +56,7 @@ def main():
         panel=QLockFile(str(DATA/'panel.lock'))
         if not panel.tryLock(0):raise RuntimeError('Close BubbleZip before updating.')
         panel.unlock()
-    if '--update' in sys.argv:
-        import updater
-        if not updater.updating() or updater.busy():raise RuntimeError('Update guard or client state changed')
+    active_gate=preflight()
     halt()
     base.mkdir(exist_ok=True)
     if base.is_junction() or base.is_symlink():raise RuntimeError('Invalid install path')

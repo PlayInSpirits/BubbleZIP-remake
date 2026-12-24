@@ -8,7 +8,7 @@ python=ROOT/'runtime/python.exe'
 hidden=getattr(subprocess,'CREATE_NO_WINDOW',0)
 def current(name):
     try:
-        with socket.create_connection(('127.0.0.1',PROFILES[name]),.45) as s:
+        with socket.create_connection(('127.0.0.1',profile_port(name)),.45) as s:
             s.sendall(b'GET /health HTTP/1.0\r\n\r\n')
             from service import revision
             rev=revision(name)
@@ -118,12 +118,14 @@ class Server(http.server.ThreadingHTTPServer):
 def serve(name):
     from job import contain
     job=contain()
-    state=DATA/name
+    state=profile_paths(name)[0]
     cfg=read(state)
     validate(cfg)
+    from route_guard import identity,pin
+    pin(identity((state/'proxy').read_text().strip().splitlines()[-1]),cfg['country'])
     from service import revision
     rev=revision(name)
-    with adapter(state/'proxy',None) as proxy,Server(('127.0.0.1',PROFILES[name]),Handler) as server:
+    with adapter(state/'proxy',None) as proxy,Server(('127.0.0.1',profile_port(name)),Handler) as server:
         server.proxy=proxy
         server.doh=cfg.get('doh',DEFAULT_DOH)
         server.revision=rev

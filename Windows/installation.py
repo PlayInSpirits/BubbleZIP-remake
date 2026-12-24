@@ -2,8 +2,13 @@ from settings import *
 import shutil,struct
 
 def executable(profile=None, *, discover=False):
-    name=profile or PROFILE
-    saved=read(profile_paths(name)[0]).get('client') if not discover else None
+    pid=profile or PROFILE
+    name=profile_kind(pid)
+    saved=read(profile_paths(pid)[0]).get('client') if not discover else None
+    if name=='t3':
+        from t3_host import executable as t3_executable
+        return t3_executable(saved if not discover else None)
+    if pid!=name and not saved and not discover:raise FileNotFoundError('Выберите отдельный путь к приложению профиля.')
     local=Path(os.environ.get('LOCALAPPDATA',HOME))
     pf=Path(os.environ.get('ProgramFiles',r'C:\Program Files'))
     exe={'claude':'claude.exe','antigravity':'Antigravity.exe','chatgpt':'ChatGPT.exe','herdr':'herdr-app.exe','herdrcli':'herdr.exe','zcodecli':'zcode-cli.exe','zcode':'ZCode.exe'}[name]
@@ -15,7 +20,9 @@ def executable(profile=None, *, discover=False):
             paths.extend([HOME/'.local/bin'/cmd,local/'Programs/ZCode-CLI'/cmd,shutil.which(cmd)])
         paths=[p for p in paths if p and not (Path(p).parent/'resources/app.asar').is_file()]
     for p in paths:
-        if p and (Path(p).suffix.lower()=='.exe' or (name=='zcodecli' and Path(p).suffix.lower()=='.cjs')) and Path(p).is_file():return Path(p).absolute()
+        if p and (Path(p).suffix.lower()=='.exe' or (name=='zcodecli' and Path(p).suffix.lower()=='.cjs')) and Path(p).is_file():
+            if name=='claude' and valid_desktop(p):continue
+            return Path(p).absolute()
     raise FileNotFoundError('Укажите путь к EXE настольного клиента.')
 
 def valid_desktop(path, cli=None):
@@ -37,9 +44,12 @@ def valid_desktop(path, cli=None):
             return struct.unpack('<H',f.read(2))[0]==2
     except (OSError,struct.error):return False
 
-def desktop_executable(*,discover=False):
-    cfg=read(profile_paths('claude')[0])
+def desktop_executable(*,discover=False,profile=None):
+    pid=profile or (PROFILE if profile_kind(PROFILE)=='claude' else 'claude')
+    if profile_kind(pid)!='claude':raise ValueError('Неверный профиль Claude.')
+    cfg=read(profile_paths(pid)[0])
     saved=None if discover else cfg.get('desktop_client')
+    if pid!='claude' and not saved and not discover:raise FileNotFoundError('Укажите отдельный Claude Desktop.')
     local=Path(os.environ.get('LOCALAPPDATA',HOME))
     pf=Path(os.environ.get('ProgramFiles',r'C:\Program Files'))
     paths=[saved] if saved else [

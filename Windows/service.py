@@ -2,20 +2,21 @@
 import ctypes as C
 from ctypes import wintypes as W
 import subprocess, threading, time, sys, os, hashlib
-from settings import ROOT,DATA,PROFILES
+from settings import ROOT,DATA,profile_ports
 NAME='BubbleZipEngine'
 stop=threading.Event()
 workers={}
 def revision(name):
     try:
-        folder=DATA/name
-        files=[folder/'proxy',folder/'settings.json']
+        from profile_catalog import safe_path
+        folder=safe_path(DATA/name)
+        files=[safe_path(folder/'proxy'),safe_path(folder/'settings.json')]
         data=[]
         for path in files:
             with path.open('rb') as stream:data.append(stream.read(65537))
         if not data[0] or max(map(len,data))>65536:return None
         return hashlib.sha256(b'\x00'.join(data)).digest()
-    except OSError:return None
+    except (OSError,ValueError):return None
 
 def shutdown(name):
     item=workers.pop(name,None)
@@ -27,7 +28,13 @@ def shutdown(name):
         except subprocess.TimeoutExpired:proc.kill()
 
 def tick():
-    for name in PROFILES:
+    try:ports=profile_ports()
+    except (OSError,ValueError):
+        for name in list(workers):shutdown(name)
+        return
+    for name in list(workers):
+        if name not in ports:shutdown(name)
+    for name in ports:
         rev=revision(name)
         old=workers.get(name)
         if old and (old[0]!=rev or old[1].poll() is not None):shutdown(name)

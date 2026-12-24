@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-VERSION='v1.7'
+VERSION='v1.8'
 REPO='PlayInSpirits/BubbleZIP-remake'
 WIN=os.name=='nt'
 PLATFORM='Windows-x64' if WIN else 'Linux-x86_64'
@@ -41,12 +41,13 @@ def updating():
     return False
 
 def busy():
-    names={'antigravity','claude','chatgpt','claude-code','claude-desktop','zcode','herdr','herdr-app','herdr-core','zcode-cli'}
-    for d in (['profiles/'+p for p in ('antigravity','claude','chatgpt','zcode','herdr','herdrcli','zcodecli')] if WIN else []):
+    names={'t3code','t3 code','t3','antigravity','claude','chatgpt','claude-code','claude-desktop','zcode','herdr','herdr-app','herdr-core','zcode-cli'}
+    from settings import profile_ports
+    for d in (['profiles/'+p for p in (*profile_ports(),'t3')] if WIN else []):
         path=BASE/d/'settings.json'
         if path.exists():
             cfg=json.loads(path.read_text())
-            for k in ('client','desktop_client'):
+            for k in ('client','desktop_client','agent_cli'):
                 if cfg.get(k):names.add(Path(cfg[k]).stem.lower())
     if WIN:
         listing=subprocess.check_output(['tasklist.exe','/NH','/FO','CSV'],timeout=15,creationflags=HIDDEN)

@@ -74,7 +74,7 @@ class ClaudeDesktop(unittest.TestCase):
         with patch.dict(os.environ,BUBBLE_PROFILE='claude'):
             import bubble
             cli,desktop=self.fake_paths()
-            with patch.object(bubble,'PROFILE','claude'),patch.object(installation,'desktop_executable',return_value=desktop):
+            with patch.object(bubble,'PROFILE','claude'),patch.object(bubble,'KIND','claude'),patch.object(installation,'desktop_executable',return_value=desktop):
                 cmd=bubble.client_command(desktop=True);self.assertEqual(cmd[0],str(desktop));self.assertTrue(any(x.startswith('--user-data-dir=') for x in cmd));self.assertNotIn(str(cli),cmd)
 
 del Base
